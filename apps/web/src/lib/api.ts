@@ -124,7 +124,16 @@ async function fetchApi(path: string, options: FetchOptions = {}) {
       );
     }
 
-    return await response.json();
+    if (response.status === 204) {
+      return undefined;
+    }
+
+    const text = await response.text();
+    if (!text.trim()) {
+      return undefined;
+    }
+
+    return JSON.parse(text) as unknown;
   } catch (error) {
     if (error instanceof ApiError) {
       throw error;
