@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import ipaddress
+import json
 from typing import Any
+from urllib.parse import urlparse
 
+import httpx
 from langchain_core.messages import HumanMessage, SystemMessage
 from sqlalchemy.orm import Session
 
@@ -154,6 +158,124 @@ async def execute_format_step(
     return {"format": fmt, "text": text}
 
 
+def _validate_http_url(url: str) -> None:
+    parsed = urlparse(url.strip())
+    if parsed.scheme not in ("http", "https"):
+        raise ValueError("HTTP step url must use http or https")
+    host = (parsed.hostname or "").lower()
+    if not host:
+        raise ValueError("HTTP step url is invalid")
+    blocked_hosts = {"localhost", "127.0.0.1", "0.0.0.0", "::1"}
+    if host in blocked_hosts or host.endswith(".localhost"):
+        raise ValueError("HTTP step url targets a blocked host")
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError:
+        return
+    if addr.is_private or addr.is_loopback or addr.is_link_local:
+        raise ValueError("HTTP step url targets a private or loopback address")
+
+
+def _render_http_headers(
+    step: dict[str, Any], ctx: dict[str, Any]
+) -> dict[str, str]:
+    raw = step.get("headers")
+    if not raw:
+        return {}
+    if isinstance(raw, dict):
+        items = raw.items()
+    elif isinstance(raw, str) and raw.strip():
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise ValueError("HTTP step headers must be valid JSON") from exc
+        if not isinstance(parsed, dict):
+            raise ValueError("HTTP step headers must be a JSON object")
+        items = parsed.items()
+    else:
+        raise ValueError("HTTP step headers must be an object or JSON string")
+
+    headers: dict[str, str] = {}
+    for key, value in items:
+        rendered = render_template(str(value), ctx) if "{{" in str(value) else str(value)
+        headers[str(key)] = rendered
+    return headers
+
+
+async def execute_transform_step(
+    step: dict[str, Any],
+    run_input: dict[str, Any],
+    step_outputs: dict[str, Any],
+) -> dict[str, Any]:
+    ctx = build_execution_context(run_input, step_outputs)
+    template = (step.get("template") or "").strip()
+    if not template:
+        raise ValueError("Transform step requires a non-empty template")
+    text = render_template(template, ctx) if "{{" in template else template
+    result: dict[str, Any] = {"text": text}
+    if step.get("parse_json"):
+        try:
+            result["json"] = json.loads(text)
+        except json.JSONDecodeError as exc:
+            raise ValueError("Transform step output is not valid JSON") from exc
+    return result
+
+
+async def execute_http_step(
+    step: dict[str, Any],
+    run_input: dict[str, Any],
+    step_outputs: dict[str, Any],
+) -> dict[str, Any]:
+    ctx = build_execution_context(run_input, step_outputs)
+    url_raw = step.get("url") or step.get("url_template") or ""
+    url = render_template(str(url_raw), ctx) if "{{" in str(url_raw) else str(url_raw)
+    url = url.strip()
+    if not url:
+        raise ValueError("HTTP step requires url")
+    _validate_http_url(url)
+
+    method = str(step.get("method") or "POST").upper()
+    allowed_methods = {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"}
+    if method not in allowed_methods:
+        raise ValueError(f"HTTP step method not supported: {method}")
+
+    timeout = float(step.get("timeout") or step.get("timeout_seconds") or 15)
+    headers = _render_http_headers(step, ctx)
+
+    content: str | None = None
+    body_template = step.get("body") or step.get("body_template")
+    if body_template and method not in ("GET", "HEAD"):
+        content = (
+            render_template(str(body_template), ctx)
+            if "{{" in str(body_template)
+            else str(body_template)
+        )
+
+    async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as client:
+        response = await client.request(
+            method,
+            url,
+            headers=headers or None,
+            content=content,
+        )
+
+    result: dict[str, Any] = {
+        "status_code": response.status_code,
+        "text": response.text,
+        "ok": response.is_success,
+    }
+    try:
+        result["json"] = response.json()
+    except Exception:
+        result["json"] = None
+
+    if not response.is_success and not step.get("ignore_errors"):
+        raise ValueError(
+            f"HTTP request failed with status {response.status_code}: {response.text[:500]}"
+        )
+    return result
+
+
 async def execute_step(
     db: Session,
     user_id: int,
@@ -184,4 +306,8 @@ async def execute_step(
         return await execute_condition_step(step, run_input, step_outputs)
     if step_type == "format":
         return await execute_format_step(step, run_input, step_outputs)
+    if step_type == "transform":
+        return await execute_transform_step(step, run_input, step_outputs)
+    if step_type == "http":
+        return await execute_http_step(step, run_input, step_outputs)
     raise ValueError(f"Unsupported step type: {step_type}")

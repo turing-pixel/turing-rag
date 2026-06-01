@@ -9,6 +9,10 @@ export function getWorkflowStepPreview(step: WorkflowStep): string {
       return truncate(step.prompt || "未配置 prompt");
     case "condition":
       return truncate(step.message || step.when || "条件步骤");
+    case "transform":
+      return truncate(step.template || "未配置 transform 模板");
+    case "http":
+      return truncate(step.url || step.url_template || "未配置 HTTP URL");
     case "format":
       return truncate(step.template || step.format || "输出格式化");
     default:

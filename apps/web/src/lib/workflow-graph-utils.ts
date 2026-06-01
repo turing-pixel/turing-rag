@@ -11,6 +11,8 @@ export const STEP_TYPES: WorkflowStep["type"][] = [
   "retrieve",
   "llm",
   "condition",
+  "transform",
+  "http",
   "format",
 ];
 
@@ -208,6 +210,21 @@ export function createDefaultStep(
         when: "low_confidence",
         retrieve_step_key: "retrieve_policy",
         message: "条件未满足，流程终止。",
+      };
+    case "transform":
+      return {
+        ...base,
+        template:
+          "合并上下文示例：\n问题：{{input.question}}\n上一步：{{steps.prev_step.text}}",
+      };
+    case "http":
+      return {
+        ...base,
+        url: "https://api.example.com/webhook",
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: '{"event":"workflow","text":"{{input.question}}"}',
+        timeout_seconds: 15,
       };
     case "format":
       return {

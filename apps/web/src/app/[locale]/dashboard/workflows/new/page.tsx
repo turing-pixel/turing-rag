@@ -6,19 +6,8 @@ import { useRouter } from "@/i18n/navigation";
 import { toast } from "sonner";
 
 import { DashboardPageContainer } from "@/components/layout/dashboard-page-container";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
+import { WorkflowCreateView } from "@/components/workflow/workflow-create-view";
 import { api } from "@/lib/api";
 import {
   createWorkflow,
@@ -64,18 +53,31 @@ export default function NewWorkflowPage() {
           setName(tpls[0].name);
         }
       } catch (e) {
-        toast.error(e instanceof Error ? e.message : "Load failed");
+        toast.error(
+          e instanceof Error ? e.message : t("runDetailPage.loadFailed")
+        );
       } finally {
         setLoading(false);
       }
     })();
-  }, []);
+  }, [t]);
 
-  const toggleKb = (uuid: string) => {
+  const handleTemplateChange = useCallback(
+    (key: string) => {
+      const tpl = templates.find((x) => x.key === key);
+      setTemplateKey(key);
+      if (tpl && (!name || templates.some((x) => x.name === name))) {
+        setName(tpl.name);
+      }
+    },
+    [name, templates]
+  );
+
+  const toggleKb = useCallback((uuid: string) => {
     setSelectedKb((prev) =>
       prev.includes(uuid) ? prev.filter((id) => id !== uuid) : [...prev, uuid]
     );
-  };
+  }, []);
 
   const handleCreate = useCallback(async () => {
     if (!templateKey || !name.trim()) return;
@@ -87,14 +89,14 @@ export default function NewWorkflowPage() {
         config: { knowledge_base_uuids: selectedKb },
         llm_config_id: llmConfigId ? Number(llmConfigId) : undefined,
       });
-      toast.success("Created");
+      toast.success(t("created"));
       router.push(`/dashboard/workflows/${wf.uuid}`);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Create failed");
+      toast.error(e instanceof Error ? e.message : t("createFailed"));
     } finally {
       setSaving(false);
     }
-  }, [name, router, selectedKb, templateKey]);
+  }, [llmConfigId, name, router, selectedKb, t, templateKey]);
 
   if (loading) {
     return (
@@ -107,85 +109,23 @@ export default function NewWorkflowPage() {
   }
 
   return (
-    <DashboardPageContainer className="max-w-2xl">
-      <h1 className="mb-6 text-2xl font-semibold">{t("new")}</h1>
-      <Card>
-        <CardHeader>
-          <CardTitle>{t("selectTemplate")}</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-6">
-          <div className="grid gap-2">
-            {templates.map((tpl) => (
-              <button
-                key={tpl.key}
-                type="button"
-                onClick={() => {
-                  setTemplateKey(tpl.key);
-                  if (!name || templates.some((x) => x.name === name)) {
-                    setName(tpl.name);
-                  }
-                }}
-                className={`rounded-lg border p-3 text-left text-sm transition-colors ${
-                  templateKey === tpl.key
-                    ? "border-primary bg-primary/5"
-                    : "border-border hover:bg-muted/50"
-                }`}
-              >
-                <div className="font-medium">{tpl.name}</div>
-                <div className="mt-1 text-muted-foreground">{tpl.description}</div>
-              </button>
-            ))}
-          </div>
-
-          <div className="space-y-2">
-            <Label>{t("name")}</Label>
-            <Input value={name} onChange={(e) => setName(e.target.value)} />
-          </div>
-
-          <div className="space-y-2">
-            <Label>LLM</Label>
-            <Select value={llmConfigId || "default"} onValueChange={setLlmConfigId}>
-              <SelectTrigger>
-                <SelectValue placeholder="Default" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="default">Use account default</SelectItem>
-                {llmConfigs.map((c) => (
-                  <SelectItem key={c.id} value={String(c.id)}>
-                    {c.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-
-          <div className="space-y-2">
-            <Label>{t("knowledgeBases")}</Label>
-            <div className="space-y-2 rounded-lg border p-3">
-              {kbs.length === 0 ? (
-                <p className="text-sm text-muted-foreground">No knowledge bases</p>
-              ) : (
-                kbs.map((kb) => (
-                  <label
-                    key={kb.uuid}
-                    className="flex items-center gap-2 text-sm cursor-pointer"
-                  >
-                    <Checkbox
-                      checked={selectedKb.includes(kb.uuid)}
-                      onCheckedChange={() => toggleKb(kb.uuid)}
-                    />
-                    {kb.name}
-                  </label>
-                ))
-              )}
-            </div>
-          </div>
-
-          <Button onClick={handleCreate} disabled={saving || !name.trim()}>
-            {saving ? <Spinner className="size-4" /> : t("save")}
-          </Button>
-        </CardContent>
-      </Card>
+    <DashboardPageContainer>
+      <WorkflowCreateView
+        templates={templates}
+        knowledgeBases={kbs}
+        llmConfigs={llmConfigs}
+        templateKey={templateKey}
+        name={name}
+        selectedKb={selectedKb}
+        llmConfigId={llmConfigId}
+        saving={saving}
+        onTemplateChange={handleTemplateChange}
+        onNameChange={setName}
+        onLlmChange={setLlmConfigId}
+        onToggleKb={toggleKb}
+        onCancel={() => router.push("/dashboard/workflows")}
+        onSubmit={handleCreate}
+      />
     </DashboardPageContainer>
   );
 }

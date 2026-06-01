@@ -6,17 +6,24 @@ import { Plus, Workflow } from "lucide-react";
 import { toast } from "sonner";
 
 import { DashboardPageContainer } from "@/components/layout/dashboard-page-container";
-import { Badge } from "@/components/ui/badge";
+import { WorkflowCard } from "@/components/workflow/workflow-card";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Spinner } from "@/components/ui/spinner";
-import { Link } from "@/i18n/navigation";
-import { listWorkflows, type WorkflowDefinition } from "@/lib/workflow";
+import { Link, useRouter } from "@/i18n/navigation";
+import { runWorkflowStream } from "@/lib/workflow-run-stream";
+import {
+  deleteWorkflow,
+  listWorkflows,
+  type WorkflowDefinition,
+} from "@/lib/workflow";
 
 export default function WorkflowsPage() {
   const t = useTranslations("dashboard.workflows");
+  const router = useRouter();
   const [items, setItems] = useState<WorkflowDefinition[]>([]);
   const [loading, setLoading] = useState(true);
+  const [runningId, setRunningId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -32,6 +39,35 @@ export default function WorkflowsPage() {
   useEffect(() => {
     load();
   }, [load]);
+
+  const handleRun = async (wf: WorkflowDefinition) => {
+    setRunningId(wf.uuid);
+    try {
+      const runUuid = await runWorkflowStream({
+        workflowUuid: wf.uuid,
+        input: {},
+      });
+      if (runUuid) {
+        router.push(`/dashboard/workflows/runs/${runUuid}`);
+      } else {
+        toast.error(t("list.runNoId"));
+      }
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : t("list.runFailed"));
+    } finally {
+      setRunningId(null);
+    }
+  };
+
+  const handleDelete = async (uuid: string) => {
+    try {
+      await deleteWorkflow(uuid);
+      setItems((prev) => prev.filter((x) => x.uuid !== uuid));
+      toast.success(t("toolbar.deleted"));
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : t("list.deleteFailed"));
+    }
+  };
 
   return (
     <DashboardPageContainer>
@@ -65,21 +101,13 @@ export default function WorkflowsPage() {
       ) : (
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           {items.map((wf) => (
-            <Link key={wf.uuid} href={`/dashboard/workflows/${wf.uuid}`}>
-              <Card className="h-full transition-colors hover:border-primary/40">
-                <CardHeader className="pb-2">
-                  <CardTitle className="text-base">{wf.name}</CardTitle>
-                  <p className="text-xs text-muted-foreground">{wf.template_key}</p>
-                </CardHeader>
-                <CardContent className="flex items-center justify-between">
-                  {wf.last_run_status ? (
-                    <Badge variant="secondary">{wf.last_run_status}</Badge>
-                  ) : (
-                    <span className="text-xs text-muted-foreground">-</span>
-                  )}
-                </CardContent>
-              </Card>
-            </Link>
+            <WorkflowCard
+              key={wf.uuid}
+              workflow={wf}
+              running={runningId === wf.uuid}
+              onRun={() => handleRun(wf)}
+              onDelete={() => handleDelete(wf.uuid)}
+            />
           ))}
         </div>
       )}

@@ -20,7 +20,6 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { FieldDescription } from "@/components/ui/field";
 import { Item, ItemContent } from "@/components/ui/item";
-import { Separator } from "@/components/ui/separator";
 import { Textarea } from "@/components/ui/textarea";
 import {
   Tooltip,
@@ -91,11 +90,6 @@ function WorkflowRunOutputToolbar({
           <ToggleGroupItem value="preview">{t("viewPreview")}</ToggleGroupItem>
           <ToggleGroupItem value="source">{t("viewSource")}</ToggleGroupItem>
         </ToggleGroup>
-      ) : null}
-      {markdownMode ? (
-        <div className="flex h-8 items-center">
-          <Separator orientation="vertical" />
-        </div>
       ) : null}
       <Tooltip>
         <TooltipTrigger asChild>

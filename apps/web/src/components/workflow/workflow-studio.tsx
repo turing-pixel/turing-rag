@@ -22,10 +22,12 @@ import "@xyflow/react/dist/style.css";
 import "@/components/workflow/workflow-flow.css";
 
 import { WORKFLOW_EDGE_DEFAULTS, WorkflowEdge } from "@/components/workflow/workflow-edge";
+import { WorkflowAutomationPanel } from "@/components/workflow/workflow-automation-panel";
 import {
   WorkflowRunDock,
-  type WorkflowRunDockMode,
+  type WorkflowStudioPanelMode,
 } from "@/components/workflow/workflow-run-dock";
+import { WorkflowRunsPanel } from "@/components/workflow/workflow-runs-panel";
 import { WorkflowStepNode } from "@/components/workflow/workflow-step-node";
 import {
   WorkflowStudioToolbar,
@@ -89,7 +91,7 @@ export interface WorkflowStudioProps {
   fullWidth?: boolean;
   toolbar: Omit<
     WorkflowStudioToolbarProps,
-    "onAddStep" | "runDockMode" | "onToggleRunDock"
+    "onAddStep" | "panelMode" | "onTogglePanel"
   > & {
     stepProgress?: Record<string, StepProgressState>;
   };
@@ -120,7 +122,7 @@ function WorkflowStudioInner({
     fromNodeId: string | null;
     side: WorkflowStepSide | null;
   }>({ fromNodeId: null, side: null });
-  const [runDockMode, setRunDockMode] = useState<WorkflowRunDockMode | null>(null);
+  const [panelMode, setPanelMode] = useState<WorkflowStudioPanelMode | null>(null);
   const [newStepType, setNewStepType] = useState<WorkflowStep["type"]>("llm");
   const [newStepKey, setNewStepKey] = useState("");
 
@@ -181,9 +183,12 @@ function WorkflowStudioInner({
   const publish = useCallback(
     (nextNodes: Node<WorkflowStepNodeData>[], nextEdges: Edge[]) => {
       if (syncingFromProps.current) return;
-      const nextGraph = flowToWorkflowGraph(nextNodes, nextEdges);
-      const nextSteps = resolvedStepsFromGraph(nextGraph);
-      onChange({ graph: nextGraph, steps: nextSteps });
+      queueMicrotask(() => {
+        if (syncingFromProps.current) return;
+        const nextGraph = flowToWorkflowGraph(nextNodes, nextEdges);
+        const nextSteps = resolvedStepsFromGraph(nextGraph);
+        onChange({ graph: nextGraph, steps: nextSteps });
+      });
     },
     [onChange]
   );
@@ -194,48 +199,44 @@ function WorkflowStudioInner({
       if (idChanged) {
         setExpandedNodeId((current) => (current === nodeId ? step.key : current));
       }
-      setNodes((nds) => {
-        const updated = nds.map((n) => {
-          if (n.id !== nodeId) return n;
-          const newId = step.key || nodeId;
-          return {
-            ...n,
-            id: newId,
-            data: { ...n.data, step: { ...step, key: newId } },
-          };
-        });
-        let nextEdges = edges;
-        if (idChanged) {
-          nextEdges = edges.map((e) => ({
-            ...e,
-            source: e.source === nodeId ? step.key : e.source,
-            target: e.target === nodeId ? step.key : e.target,
-          }));
-          setEdges(nextEdges);
-        }
-        publish(updated, nextEdges);
-        return updated;
+
+      const updated = nodes.map((n) => {
+        if (n.id !== nodeId) return n;
+        const newId = step.key || nodeId;
+        return {
+          ...n,
+          id: newId,
+          data: { ...n.data, step: { ...step, key: newId } },
+        };
       });
+
+      let nextEdges = edges;
+      if (idChanged) {
+        nextEdges = edges.map((e) => ({
+          ...e,
+          source: e.source === nodeId ? step.key : e.source,
+          target: e.target === nodeId ? step.key : e.target,
+        }));
+        setEdges(nextEdges);
+      }
+      setNodes(updated);
+      publish(updated, nextEdges);
     },
-    [edges, publish, setNodes, setEdges]
+    [edges, nodes, publish, setNodes, setEdges]
   );
 
   const deleteStep = useCallback(
     (nodeId: string) => {
       setExpandedNodeId((current) => (current === nodeId ? null : current));
-      setNodes((nds) => {
-        const updated = nds.filter((n) => n.id !== nodeId);
-        setEdges((eds) => {
-          const nextEdges = eds.filter(
-            (e) => e.source !== nodeId && e.target !== nodeId
-          );
-          publish(updated, nextEdges);
-          return nextEdges;
-        });
-        return updated;
-      });
+      const updated = nodes.filter((n) => n.id !== nodeId);
+      const nextEdges = edges.filter(
+        (e) => e.source !== nodeId && e.target !== nodeId
+      );
+      setNodes(updated);
+      setEdges(nextEdges);
+      publish(updated, nextEdges);
     },
-    [publish, setNodes, setEdges]
+    [edges, nodes, publish, setNodes, setEdges]
   );
 
   const toggleExpanded = useCallback((id: string) => {
@@ -268,11 +269,9 @@ function WorkflowStudioInner({
         (c) => c.type === "position" && c.dragging === false
       );
       if (structural) {
-        queueMicrotask(() => {
-          setNodes((current) => {
-            publish(current, edges);
-            return current;
-          });
+        setNodes((current) => {
+          publish(current, edges);
+          return current;
         });
       }
     },
@@ -286,32 +285,22 @@ function WorkflowStudioInner({
         (c) => c.type === "add" || c.type === "remove" || c.type === "replace"
       );
       if (structural) {
-        queueMicrotask(() => {
-          setEdges((current) => {
-            setNodes((nds) => {
-              publish(nds, current);
-              return nds;
-            });
-            return current;
-          });
+        setEdges((currentEdges) => {
+          publish(nodes, currentEdges);
+          return currentEdges;
         });
       }
     },
-    [onEdgesChange, publish, setNodes, setEdges]
+    [onEdgesChange, nodes, publish, setEdges]
   );
 
   const onConnect = useCallback(
     (connection: Connection) => {
-      setEdges((eds) => {
-        const updated = addEdge(connection, eds);
-        setNodes((nds) => {
-          publish(nds, updated);
-          return nds;
-        });
-        return updated;
-      });
+      const updated = addEdge(connection, edges);
+      setEdges(updated);
+      publish(nodes, updated);
     },
-    [publish, setEdges, setNodes]
+    [edges, nodes, publish, setEdges]
   );
 
   const handleAddStep = () => {
@@ -348,15 +337,11 @@ function WorkflowStudioInner({
           }
         : null;
 
-    setEdges((eds) => {
-      const nextEdges = newEdge ? [...eds, newEdge] : eds;
-      setNodes((nds) => {
-        const updated = [...nds, newNode];
-        publish(updated, nextEdges);
-        return updated;
-      });
-      return nextEdges;
-    });
+    const nextEdges = newEdge ? [...edges, newEdge] : edges;
+    const updated = [...nodes, newNode];
+    setEdges(nextEdges);
+    setNodes(updated);
+    publish(updated, nextEdges);
     closeAddStepDialog(false);
     setExpandedNodeId(key);
   };
@@ -368,8 +353,8 @@ function WorkflowStudioInner({
     []
   );
 
-  const toggleRunDock = useCallback((mode: WorkflowRunDockMode) => {
-    setRunDockMode((current) => (current === mode ? null : mode));
+  const togglePanel = useCallback((mode: WorkflowStudioPanelMode) => {
+    setPanelMode((current) => (current === mode ? null : mode));
   }, []);
 
   return (
@@ -389,16 +374,16 @@ function WorkflowStudioInner({
             onAddStep={() => openAddStepDialog()}
             onRunStatusChange={onRunStatusChange}
             onTestRunComplete={() => setRunStatusByKey({})}
-            runDockMode={runDockMode}
-            onToggleRunDock={toggleRunDock}
+            panelMode={panelMode}
+            onTogglePanel={togglePanel}
           />
         }
-        runDock={
-          runDockMode ? (
+        sidePanel={
+          panelMode === "test" || panelMode === "run" ? (
             <WorkflowRunDock
-              mode={runDockMode}
-              onModeChange={setRunDockMode}
-              onClose={() => setRunDockMode(null)}
+              mode={panelMode}
+              onModeChange={(mode) => setPanelMode(mode)}
+              onClose={() => setPanelMode(null)}
               workflowUuid={workflowUuid}
               templateKey={templateKey}
               steps={steps}
@@ -411,6 +396,20 @@ function WorkflowStudioInner({
               productionRunning={toolbar.running}
               productionProgress={toolbar.stepProgress}
               onProductionRun={toolbar.onProductionRun}
+            />
+          ) : panelMode === "runs" ? (
+            <WorkflowRunsPanel runs={toolbar.runs} onClose={() => setPanelMode(null)} />
+          ) : panelMode === "automation" ? (
+            <WorkflowAutomationPanel
+              webhooks={toolbar.webhooks}
+              schedules={toolbar.schedules}
+              webhookUrl={toolbar.webhookUrl}
+              onWebhookUrlChange={toolbar.onWebhookUrlChange}
+              cronExpr={toolbar.cronExpr}
+              onCronExprChange={toolbar.onCronExprChange}
+              onAddWebhook={toolbar.onAddWebhook}
+              onAddSchedule={toolbar.onAddSchedule}
+              onClose={() => setPanelMode(null)}
             />
           ) : null
         }
@@ -451,7 +450,7 @@ function WorkflowStudioInner({
                 <SelectContent>
                   {STEP_TYPES.map((st) => (
                     <SelectItem key={st} value={st}>
-                      {st}
+                      {t(`studio.stepTypes.${st}`)}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -479,12 +478,12 @@ function WorkflowStudioLayout({
   fullWidth,
   toolbar,
   canvas,
-  runDock,
+  sidePanel,
 }: {
   fullWidth: boolean;
   toolbar: React.ReactNode;
   canvas: React.ReactNode;
-  runDock?: React.ReactNode;
+  sidePanel?: React.ReactNode;
 }) {
   return (
     <div
@@ -496,12 +495,12 @@ function WorkflowStudioLayout({
       {toolbar}
       {fullWidth ? <Separator /> : null}
       <div className="min-h-0 flex-1 overflow-hidden">
-        {runDock ? (
+        {sidePanel ? (
           <ResizablePanelGroup
             id="workflow-studio-split"
             orientation="horizontal"
             className="h-full w-full min-h-0"
-            defaultLayout={{ canvas: 72, dock: 28 }}
+            defaultLayout={{ canvas: 72, panel: 28 }}
           >
             <ResizablePanel
               id="canvas"
@@ -520,14 +519,14 @@ function WorkflowStudioLayout({
             </ResizablePanel>
             <ResizableHandle withHandle />
             <ResizablePanel
-              id="dock"
+              id="panel"
               defaultSize="28%"
               minSize="240px"
               maxSize="45%"
               className="min-h-0 min-w-0"
             >
               <div className="flex h-full w-full min-h-0 min-w-0 flex-col overflow-hidden">
-                {runDock}
+                {sidePanel}
               </div>
             </ResizablePanel>
           </ResizablePanelGroup>

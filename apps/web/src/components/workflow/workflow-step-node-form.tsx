@@ -44,6 +44,12 @@ interface WorkflowStepNodeFormProps {
 
 const block = "nodrag nopan nowheel";
 
+function headersFieldValue(headers: WorkflowStep["headers"]): string {
+  if (!headers) return "";
+  if (typeof headers === "string") return headers;
+  return JSON.stringify(headers, null, 2);
+}
+
 export function WorkflowStepNodeForm({
   nodeId,
   step,
@@ -96,7 +102,7 @@ export function WorkflowStepNodeForm({
               <SelectContent>
                 {STEP_TYPES.map((type) => (
                   <SelectItem key={type} value={type}>
-                    {type}
+                    {t(`stepTypes.${type}`)}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -186,6 +192,114 @@ export function WorkflowStepNodeForm({
                 value={step.message || ""}
                 onChange={(e) => patch({ message: e.target.value })}
               />
+            </Field>
+          </>
+        )}
+
+        {step.type === "transform" && (
+          <>
+            <Field>
+              <FieldLabel htmlFor={`${nodeId}-transform-template`}>template</FieldLabel>
+              <Textarea
+                id={`${nodeId}-transform-template`}
+                rows={4}
+                value={step.template || ""}
+                onChange={(e) => patch({ template: e.target.value })}
+              />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor={`${nodeId}-parse-json`}>parse_json</FieldLabel>
+              <Select
+                value={step.parse_json ? "true" : "false"}
+                onValueChange={(v) => patch({ parse_json: v === "true" })}
+              >
+                <SelectTrigger id={`${nodeId}-parse-json`} className="w-full max-w-[10rem]">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="false">false</SelectItem>
+                  <SelectItem value="true">true</SelectItem>
+                </SelectContent>
+              </Select>
+              <FieldDescription>为 true 时将输出解析为 JSON 并写入 steps.xxx.json</FieldDescription>
+            </Field>
+          </>
+        )}
+
+        {step.type === "http" && (
+          <>
+            <Field>
+              <FieldLabel htmlFor={`${nodeId}-url`}>url</FieldLabel>
+              <Input
+                id={`${nodeId}-url`}
+                value={step.url || step.url_template || ""}
+                onChange={(e) => patch({ url: e.target.value, url_template: undefined })}
+              />
+            </Field>
+            <div className="grid grid-cols-2 gap-2">
+              <Field>
+                <FieldLabel>method</FieldLabel>
+                <Select
+                  value={(step.method as string) || "POST"}
+                  onValueChange={(v) => patch({ method: v })}
+                >
+                  <SelectTrigger className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {["GET", "POST", "PUT", "PATCH", "DELETE"].map((m) => (
+                      <SelectItem key={m} value={m}>
+                        {m}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+              <Field>
+                <FieldLabel htmlFor={`${nodeId}-timeout`}>timeout_seconds</FieldLabel>
+                <Input
+                  id={`${nodeId}-timeout`}
+                  type="number"
+                  className="w-full"
+                  value={String(step.timeout_seconds ?? step.timeout ?? 15)}
+                  onChange={(e) => patch({ timeout_seconds: Number(e.target.value) })}
+                />
+              </Field>
+            </div>
+            <Field>
+              <FieldLabel htmlFor={`${nodeId}-headers`}>headers (JSON)</FieldLabel>
+              <Textarea
+                id={`${nodeId}-headers`}
+                rows={2}
+                className="font-mono text-xs"
+                value={headersFieldValue(step.headers)}
+                onChange={(e) => patch({ headers: e.target.value })}
+              />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor={`${nodeId}-body`}>body</FieldLabel>
+              <Textarea
+                id={`${nodeId}-body`}
+                rows={3}
+                className="font-mono text-xs"
+                value={step.body || step.body_template || ""}
+                onChange={(e) => patch({ body: e.target.value, body_template: undefined })}
+              />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor={`${nodeId}-ignore-errors`}>ignore_errors</FieldLabel>
+              <Select
+                value={step.ignore_errors ? "true" : "false"}
+                onValueChange={(v) => patch({ ignore_errors: v === "true" })}
+              >
+                <SelectTrigger id={`${nodeId}-ignore-errors`} className="w-full max-w-[10rem]">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="false">false</SelectItem>
+                  <SelectItem value="true">true</SelectItem>
+                </SelectContent>
+              </Select>
             </Field>
           </>
         )}

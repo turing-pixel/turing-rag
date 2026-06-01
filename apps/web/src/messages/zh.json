@@ -114,7 +114,24 @@
       "title": "工作流",
       "description": "基于模板配置知识库与步骤，运行结构化任务并查看每步输出与引用。",
       "new": "新建工作流",
+      "noKnowledgeBases": "暂无知识库",
+      "created": "工作流已创建",
+      "createFailed": "创建工作流失败",
+      "newPage": {
+        "back": "返回",
+        "configuration": "配置"
+      },
       "empty": "还没有工作流，从系统模板创建一个。",
+      "list": {
+        "moreActions": "更多操作",
+        "actionsAria": "{name} 的操作",
+        "open": "打开编排",
+        "runsDescription": "查看「{name}」的历史运行记录与输出详情。",
+        "runsLoadFailed": "加载运行记录失败",
+        "runFailed": "运行失败",
+        "runNoId": "运行结束但未返回运行 ID",
+        "deleteFailed": "删除失败"
+      },
       "template": "模板",
       "name": "名称",
       "knowledgeBases": "关联知识库",
@@ -215,6 +232,8 @@
           "retrieve": "检索",
           "llm": "LLM",
           "condition": "条件",
+          "transform": "转换",
+          "http": "HTTP",
           "format": "输出"
         },
         "editSection": "步骤配置",

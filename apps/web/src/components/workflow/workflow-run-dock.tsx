@@ -30,6 +30,8 @@ import type { WorkflowStep } from "@/lib/workflow";
 
 export type WorkflowRunDockMode = "test" | "run";
 
+export type WorkflowStudioPanelMode = WorkflowRunDockMode | "runs" | "automation";
+
 export interface WorkflowRunDockProps {
   mode: WorkflowRunDockMode;
   onModeChange: (mode: WorkflowRunDockMode) => void;

@@ -20,4 +20,13 @@ describe("getWorkflowStepPreview", () => {
     };
     expect(getWorkflowStepPreview(step)).toBe("{{input.question}}");
   });
+
+  it("shows http url", () => {
+    const step: WorkflowStep = {
+      key: "hook",
+      type: "http",
+      url: "https://api.example.com/hook",
+    };
+    expect(getWorkflowStepPreview(step)).toBe("https://api.example.com/hook");
+  });
 });

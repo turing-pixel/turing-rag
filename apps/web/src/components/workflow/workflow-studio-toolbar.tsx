@@ -16,7 +16,8 @@ import {
   Webhook,
 } from "lucide-react";
 
-import type { WorkflowRunDockMode } from "@/components/workflow/workflow-run-dock";
+import type { WorkflowStudioPanelMode } from "@/components/workflow/workflow-run-dock";
+import type { WorkflowRunListItem } from "@/components/workflow/workflow-runs-panel";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -36,17 +37,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
-import {
-  Item,
-  ItemActions,
-  ItemContent,
-  ItemDescription,
-  ItemGroup,
-  ItemTitle,
-} from "@/components/ui/item";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   Select,
   SelectContent,
@@ -54,13 +44,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-} from "@/components/ui/sheet";
 import { Spinner } from "@/components/ui/spinner";
 import { Link } from "@/i18n/navigation";
 import type { WorkflowSchedule, WorkflowWebhook } from "@/lib/workflow";
@@ -73,11 +56,7 @@ export interface LlmConfigOption {
   model: string;
 }
 
-export interface WorkflowRunListItem {
-  uuid: string;
-  status: string;
-  created_at: string;
-}
+export type { WorkflowRunListItem };
 
 export interface WorkflowStudioToolbarProps {
   workflowName: string;
@@ -102,8 +81,8 @@ export interface WorkflowStudioToolbarProps {
   onAddWebhook: () => void | Promise<void>;
   onAddSchedule: () => void | Promise<void>;
   onAddStep: () => void;
-  runDockMode?: WorkflowRunDockMode | null;
-  onToggleRunDock?: (mode: WorkflowRunDockMode) => void;
+  panelMode?: WorkflowStudioPanelMode | null;
+  onTogglePanel?: (mode: WorkflowStudioPanelMode) => void;
   className?: string;
 }
 
@@ -118,23 +97,12 @@ export function WorkflowStudioToolbar({
   onSave,
   onResetTemplate,
   onDelete,
-  runs,
-  webhooks,
-  schedules,
-  webhookUrl,
-  onWebhookUrlChange,
-  cronExpr,
-  onCronExprChange,
-  onAddWebhook,
-  onAddSchedule,
   onAddStep,
-  runDockMode,
-  onToggleRunDock,
+  panelMode,
+  onTogglePanel,
   className,
 }: WorkflowStudioToolbarProps) {
   const t = useTranslations("dashboard.workflows");
-  const [runsOpen, setRunsOpen] = useState(false);
-  const [automationOpen, setAutomationOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
 
   return (
@@ -176,41 +144,55 @@ export function WorkflowStudioToolbar({
         </Button>
 
         <Button
-          variant={runDockMode === "test" ? "secondary" : "outline"}
+          variant={panelMode === "test" ? "secondary" : "outline"}
           size="sm"
-          onClick={() => onToggleRunDock?.("test")}
+          onClick={() => onTogglePanel?.("test")}
         >
           <FlaskConical />
           {t("studio.test")}
         </Button>
 
         <Button
-          variant={runDockMode === "run" ? "default" : "outline"}
+          variant={panelMode === "run" ? "default" : "outline"}
           size="sm"
-          onClick={() => onToggleRunDock?.("run")}
-          disabled={running && runDockMode !== "run"}
+          onClick={() => onTogglePanel?.("run")}
+          disabled={running && panelMode !== "run"}
         >
-          {running && runDockMode === "run" ? <Spinner /> : <Play />}
+          {running && panelMode === "run" ? <Spinner /> : <Play />}
           {t("run")}
         </Button>
 
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button variant="outline" size="icon-sm">
+            <Button
+              variant={
+                panelMode === "runs" || panelMode === "automation" ? "secondary" : "outline"
+              }
+              size="icon-sm"
+            >
               <MoreHorizontal />
               <span className="sr-only">{t("toolbar.more")}</span>
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
+          <DropdownMenuContent
+            align="end"
+            className="min-w-52 w-56 **:data-[slot=dropdown-menu-item]:min-h-9 **:data-[slot=dropdown-menu-item]:px-3"
+          >
             <DropdownMenuItem onClick={onAddStep}>
               <Plus />
               {t("studio.addStep")}
             </DropdownMenuItem>
-            <DropdownMenuItem onClick={() => setRunsOpen(true)}>
+            <DropdownMenuItem
+              onClick={() => onTogglePanel?.("runs")}
+              className={cn(panelMode === "runs" && "bg-accent")}
+            >
               <History />
               {t("runs")}
             </DropdownMenuItem>
-            <DropdownMenuItem onClick={() => setAutomationOpen(true)}>
+            <DropdownMenuItem
+              onClick={() => onTogglePanel?.("automation")}
+              className={cn(panelMode === "automation" && "bg-accent")}
+            >
               <Webhook />
               {t("toolbar.automation")}
             </DropdownMenuItem>
@@ -226,91 +208,6 @@ export function WorkflowStudioToolbar({
           </DropdownMenuContent>
         </DropdownMenu>
       </header>
-
-      <Sheet open={runsOpen} onOpenChange={setRunsOpen}>
-        <SheetContent>
-          <SheetHeader>
-            <SheetTitle>{t("runs")}</SheetTitle>
-            <SheetDescription>{t("toolbar.runsDescription")}</SheetDescription>
-          </SheetHeader>
-          <ScrollArea>
-            <ItemGroup>
-              {runs.length === 0 ? (
-                <SheetDescription>{t("toolbar.noRuns")}</SheetDescription>
-              ) : (
-                runs.map((r) => (
-                  <Item key={r.uuid} variant="outline" size="sm" asChild>
-                    <Link
-                      href={`/dashboard/workflows/runs/${r.uuid}`}
-                      onClick={() => setRunsOpen(false)}
-                    >
-                      <ItemContent>
-                        <ItemTitle>
-                          {new Date(r.created_at).toLocaleString()}
-                        </ItemTitle>
-                      </ItemContent>
-                      <ItemActions>
-                        <Badge variant="outline">{r.status}</Badge>
-                      </ItemActions>
-                    </Link>
-                  </Item>
-                ))
-              )}
-            </ItemGroup>
-          </ScrollArea>
-        </SheetContent>
-      </Sheet>
-
-      <Sheet open={automationOpen} onOpenChange={setAutomationOpen}>
-        <SheetContent>
-          <SheetHeader>
-            <SheetTitle>{t("toolbar.automation")}</SheetTitle>
-            <SheetDescription>{t("toolbar.automationDescription")}</SheetDescription>
-          </SheetHeader>
-          <ScrollArea>
-            <FieldGroup>
-              <Field>
-                <FieldLabel>{t("webhooks")}</FieldLabel>
-                <div className="flex gap-2">
-                  <Input
-                    placeholder="https://..."
-                    value={webhookUrl}
-                    onChange={(e) => onWebhookUrlChange(e.target.value)}
-                  />
-                  <Button variant="secondary" onClick={onAddWebhook}>
-                    {t("addWebhook")}
-                  </Button>
-                </div>
-                {webhooks.map((h) => (
-                  <ItemDescription key={h.id}>{h.url}</ItemDescription>
-                ))}
-              </Field>
-              <Field>
-                <FieldLabel>{t("schedules")}</FieldLabel>
-                <Input value={cronExpr} onChange={(e) => onCronExprChange(e.target.value)} />
-                <Button variant="secondary" onClick={onAddSchedule}>
-                  <CalendarClock />
-                  {t("addSchedule")}
-                </Button>
-                {schedules.map((s) => (
-                  <Item key={s.uuid} variant="outline" size="sm">
-                    <ItemContent>
-                      <ItemTitle>{s.name}</ItemTitle>
-                      <ItemDescription>{s.cron_expression}</ItemDescription>
-                      {s.next_run_at ? (
-                        <ItemDescription>
-                          {t("toolbar.nextRun")}:{" "}
-                          {new Date(s.next_run_at).toLocaleString()}
-                        </ItemDescription>
-                      ) : null}
-                    </ItemContent>
-                  </Item>
-                ))}
-              </Field>
-            </FieldGroup>
-          </ScrollArea>
-        </SheetContent>
-      </Sheet>
 
       <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
         <AlertDialogContent>

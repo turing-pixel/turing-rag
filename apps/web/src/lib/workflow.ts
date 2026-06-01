@@ -15,13 +15,23 @@ export interface WorkflowTemplate {
 
 export interface WorkflowStep {
   key: string;
-  type: "retrieve" | "llm" | "condition" | "format";
+  type: "retrieve" | "llm" | "condition" | "format" | "transform" | "http";
   prompt?: string;
   query_template?: string;
   template?: string;
   format?: string;
   when?: string;
   message?: string;
+  url?: string;
+  url_template?: string;
+  method?: string;
+  headers?: Record<string, string> | string;
+  body?: string;
+  body_template?: string;
+  timeout?: number;
+  timeout_seconds?: number;
+  ignore_errors?: boolean;
+  parse_json?: boolean;
   [key: string]: unknown;
 }
 
@@ -92,6 +102,7 @@ export interface WorkflowSchedule {
   input_defaults: Record<string, unknown>;
   timezone: string;
   is_active: boolean;
+  next_run_at?: string | null;
 }
 
 export async function listWorkflowTemplates(): Promise<WorkflowTemplate[]> {

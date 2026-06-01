@@ -114,7 +114,24 @@
       "title": "Workflows",
       "description": "Configure templates, knowledge bases, and steps; run structured tasks with per-step outputs and citations.",
       "new": "New workflow",
+      "noKnowledgeBases": "No knowledge bases",
+      "created": "Workflow created",
+      "createFailed": "Failed to create workflow",
+      "newPage": {
+        "back": "Back",
+        "configuration": "Settings"
+      },
       "empty": "No workflows yet. Create one from a system template.",
+      "list": {
+        "moreActions": "More actions",
+        "actionsAria": "Actions for {name}",
+        "open": "Open studio",
+        "runsDescription": "Past runs and outputs for \"{name}\".",
+        "runsLoadFailed": "Failed to load runs",
+        "runFailed": "Run failed",
+        "runNoId": "Run finished without a run id",
+        "deleteFailed": "Delete failed"
+      },
       "template": "Template",
       "name": "Name",
       "knowledgeBases": "Knowledge bases",
@@ -215,6 +232,8 @@
           "retrieve": "Retrieve",
           "llm": "LLM",
           "condition": "Condition",
+          "transform": "Transform",
+          "http": "HTTP",
           "format": "Output"
         },
         "editSection": "Configuration",
