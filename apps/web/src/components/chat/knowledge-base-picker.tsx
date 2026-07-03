@@ -28,6 +28,7 @@ export interface KnowledgeBaseOption {
   description?: string | null;
   icon?: string | null;
   icon_color?: string | null;
+  is_system?: boolean;
 }
 
 interface KnowledgeBasePickerProps {
@@ -46,6 +47,7 @@ export function KnowledgeBasePicker({
   className,
 }: KnowledgeBasePickerProps) {
   const t = useTranslations("chatPage");
+  const tKb = useTranslations("knowledgePage");
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
 
@@ -161,6 +163,11 @@ export function KnowledgeBasePicker({
                       <span className="min-w-0 flex-1 leading-tight">
                         <span className="block truncate text-sm font-medium">
                           {kb.name}
+                          {kb.is_system ? (
+                            <span className="ml-1.5 font-normal text-muted-foreground">
+                              ({tKb("systemBadge")})
+                            </span>
+                          ) : null}
                         </span>
                         {kb.description ? (
                           <span className="line-clamp-1 text-xs text-muted-foreground">

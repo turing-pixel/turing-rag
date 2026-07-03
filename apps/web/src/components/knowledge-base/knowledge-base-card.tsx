@@ -14,6 +14,7 @@ import {
   Upload,
 } from "lucide-react";
 import { KnowledgeBaseIcon } from "@/components/knowledge-base/knowledge-base-icon";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -31,20 +32,13 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { knowledgeBaseDocumentCount } from "@/lib/knowledge-base-list";
+import type { KnowledgeBaseListItem } from "@/lib/knowledge-base-list";
 
-export interface KnowledgeBaseCardItem {
-  uuid: string;
-  name: string;
-  description: string | null;
-  icon?: string | null;
-  icon_color?: string | null;
-  documents: { id: number }[];
-  created_at: string;
-  updated_at: string;
-}
+export type KnowledgeBaseCardItem = KnowledgeBaseListItem;
 
 interface KnowledgeBaseCardProps {
-  kb: KnowledgeBaseCardItem;
+  kb: KnowledgeBaseListItem;
   dateLocale: string;
   testRetrievalLabel: string;
   isStartingChat: boolean;
@@ -65,6 +59,11 @@ export function KnowledgeBaseCard({
   onUploadDocument,
 }: KnowledgeBaseCardProps) {
   const t = useTranslations("knowledgePage");
+  const canWrite = kb.can_write !== false;
+  const isSystem = Boolean(kb.is_system);
+
+  const documentCount = knowledgeBaseDocumentCount(kb);
+
   const created = new Date(kb.created_at);
   const updated = new Date(kb.updated_at);
 
@@ -110,15 +109,17 @@ export function KnowledgeBaseCard({
                 {t("openKbDetail")}
               </Link>
             </DropdownMenuItem>
-            <DropdownMenuItem
-              onSelect={(e) => {
-                e.preventDefault();
-                onUploadDocument();
-              }}
-            >
-              <Upload className="size-4" />
-              {t("addDocument")}
-            </DropdownMenuItem>
+            {canWrite ? (
+              <DropdownMenuItem
+                onSelect={(e) => {
+                  e.preventDefault();
+                  onUploadDocument();
+                }}
+              >
+                <Upload className="size-4" />
+                {t("addDocument")}
+              </DropdownMenuItem>
+            ) : null}
             <DropdownMenuItem
               disabled={isStartingChat}
               onSelect={(e) => {
@@ -133,15 +134,17 @@ export function KnowledgeBaseCard({
               )}
               {t("quickChat")}
             </DropdownMenuItem>
-            <DropdownMenuItem
-              onSelect={(e) => {
-                e.preventDefault();
-                onEdit();
-              }}
-            >
-              <Pencil className="size-4" />
-              {t("editKb")}
-            </DropdownMenuItem>
+            {canWrite ? (
+              <DropdownMenuItem
+                onSelect={(e) => {
+                  e.preventDefault();
+                  onEdit();
+                }}
+              >
+                <Pencil className="size-4" />
+                {t("editKb")}
+              </DropdownMenuItem>
+            ) : null}
             <DropdownMenuItem asChild>
               <Link href={`/dashboard/test-retrieval/${kb.uuid}`}>
                 <BookSearch className="size-4" />
@@ -149,19 +152,23 @@ export function KnowledgeBaseCard({
               </Link>
             </DropdownMenuItem>
           </DropdownMenuGroup>
-          <DropdownMenuSeparator />
-          <DropdownMenuGroup>
-            <DropdownMenuItem
-              variant="destructive"
-              onSelect={(e) => {
-                e.preventDefault();
-                onDelete();
-              }}
-            >
-              <Trash2 className="size-4" />
-              {t("deleteKb")}
-            </DropdownMenuItem>
-          </DropdownMenuGroup>
+          {canWrite ? (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuGroup>
+                <DropdownMenuItem
+                  variant="destructive"
+                  onSelect={(e) => {
+                    e.preventDefault();
+                    onDelete();
+                  }}
+                >
+                  <Trash2 className="size-4" />
+                  {t("deleteKb")}
+                </DropdownMenuItem>
+              </DropdownMenuGroup>
+            </>
+          ) : null}
         </DropdownMenuContent>
       </DropdownMenu>
 
@@ -169,7 +176,14 @@ export function KnowledgeBaseCard({
         <CardContent className="flex min-h-44 flex-1 flex-col items-start gap-4">
           <KnowledgeBaseIcon icon={kb.icon} iconColor={kb.icon_color} />
           <div className="flex w-full flex-col gap-1.5">
-            <CardTitle className="line-clamp-2">{kb.name}</CardTitle>
+            <div className="flex flex-wrap items-center gap-2">
+              <CardTitle className="line-clamp-2">{kb.name}</CardTitle>
+              {isSystem ? (
+                <Badge variant="secondary" className="shrink-0 text-xs">
+                  {t("systemBadge")}
+                </Badge>
+              ) : null}
+            </div>
             <CardDescription className="line-clamp-2">
               {kb.description || t("noDescription")}
             </CardDescription>
@@ -179,7 +193,7 @@ export function KnowledgeBaseCard({
         <CardFooter className="mt-auto flex w-full flex-col items-start gap-1 border-t">
           <p className="flex items-center gap-1.5 text-sm font-medium tabular-nums">
             <FileText className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-            {t("cardFooterDocuments", { count: kb.documents.length })}
+            {t("cardFooterDocuments", { count: documentCount })}
           </p>
           <p className="text-xs text-muted-foreground">
             {t("cardFooterDates", {

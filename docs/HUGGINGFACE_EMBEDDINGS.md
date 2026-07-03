@@ -2,6 +2,13 @@
 
 This document explains how to use HuggingFace embedding models with RAG Web UI.
 
+## Optional dependencies
+
+HuggingFace uses local `sentence-transformers` (PyTorch) and is **not** installed in the default slim API image.
+
+- Local dev: `pip install -r apps/api/requirements-extras-huggingface.txt`
+- Docker: `docker build --build-arg INSTALL_HUGGINGFACE=true -t your-api ./apps/api`
+
 ## Configuration
 
 Add the following to your `.env` file:

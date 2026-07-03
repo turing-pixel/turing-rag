@@ -1,8 +1,11 @@
-FROM python:3.11-slim
+# syntax=docker/dockerfile:1
+# Slim production image: core deps only by default (no torch/unstructured).
+# Optional: docker build --build-arg INSTALL_HUGGINGFACE=true ...
 
-WORKDIR /app
+FROM python:3.11-slim AS builder
 
-# Tencent Cloud mirrors: Debian apt + PyPI
+WORKDIR /build
+
 RUN sed -i 's|deb.debian.org|mirrors.cloud.tencent.com|g; s|security.debian.org|mirrors.cloud.tencent.com|g' \
     /etc/apt/sources.list.d/debian.sources 2>/dev/null || \
     sed -i 's|deb.debian.org|mirrors.cloud.tencent.com|g; s|security.debian.org|mirrors.cloud.tencent.com|g' \
@@ -11,20 +14,35 @@ RUN sed -i 's|deb.debian.org|mirrors.cloud.tencent.com|g; s|security.debian.org|
 ENV PIP_INDEX_URL=https://mirrors.cloud.tencent.com/pypi/simple
 ENV PIP_TRUSTED_HOST=mirrors.cloud.tencent.com
 
-RUN apt-get update && apt-get install -y \
-  build-essential \
-  default-libmysqlclient-dev \
-  pkg-config \
-  netcat-traditional \
-  curl \
-  && rm -rf /var/lib/apt/lists/*
+ARG INSTALL_HUGGINGFACE=false
 
-COPY requirements.txt .
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    pkg-config \
+    && rm -rf /var/lib/apt/lists/*
 
-RUN pip install --no-cache-dir -r requirements.txt
+COPY requirements-core.txt requirements-extras-huggingface.txt ./
 
-COPY entrypoint.sh .
-RUN chmod +x entrypoint.sh
+RUN pip install --no-cache-dir -r requirements-core.txt \
+    && if [ "$INSTALL_HUGGINGFACE" = "true" ]; then \
+         pip install --no-cache-dir -r requirements-extras-huggingface.txt; \
+       fi
+
+FROM python:3.11-slim AS runner
+
+WORKDIR /app
+
+RUN sed -i 's|deb.debian.org|mirrors.cloud.tencent.com|g; s|security.debian.org|mirrors.cloud.tencent.com|g' \
+    /etc/apt/sources.list.d/debian.sources 2>/dev/null || \
+    sed -i 's|deb.debian.org|mirrors.cloud.tencent.com|g; s|security.debian.org|mirrors.cloud.tencent.com|g' \
+    /etc/apt/sources.list 2>/dev/null || true
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=builder /usr/local/lib/python3.11/site-packages /usr/local/lib/python3.11/site-packages
+COPY --from=builder /usr/local/bin /usr/local/bin
 
 COPY . .
 

@@ -46,6 +46,7 @@ export default function WorkflowsPage() {
       const runUuid = await runWorkflowStream({
         workflowUuid: wf.uuid,
         input: {},
+        onEvent: () => {},
       });
       if (runUuid) {
         router.push(`/dashboard/workflows/runs/${runUuid}`);

@@ -7,19 +7,19 @@
 # Flow:
 #   1. Check remote Docker
 #   2. rsync local project -> REMOTE_DIR
-#   3. docker compose -f docker-compose.prod.yml build (on server)
+#   3. docker compose -f docker-compose.prod.yml build (slim backend, INSTALL_HUGGINGFACE from env)
 #   4. docker compose -f docker-compose.chroma.yml up -d (reuse ./chroma_data)
 #   5. docker compose -f docker-compose.prod.yml up -d
 #   6. alembic upgrade head
 #
 # Usage: ./deploy.sh
-#   REMOTE_HOST=try_vps REMOTE_DIR=/home/ubuntu/turing-rag ./deploy.sh
+#   REMOTE_HOST=rag_vps REMOTE_DIR=/home/ubuntu/turing-rag ./deploy.sh
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
-REMOTE_HOST="${REMOTE_HOST:-try_vps}"
+REMOTE_HOST="${REMOTE_HOST:-rag_vps}"
 REMOTE_DIR="${REMOTE_DIR:-/home/ubuntu/turing-rag}"
 DOCKER="${DOCKER:-sudo docker}"
 COMPOSE_FILE="${COMPOSE_FILE:-docker-compose.prod.yml}"
@@ -37,6 +37,7 @@ RSYNC_EXCLUDES=(
   --exclude 'apps/web/.next'
   --exclude 'apps/api/venv'
   --exclude 'apps/api/.venv'
+  --exclude 'apps/api/.venv-test'
   --exclude 'apps/api/__pycache__'
   --exclude '*.pyc'
   --exclude 'chroma_data'
@@ -156,7 +157,7 @@ ssh "$REMOTE_HOST" bash -s <<SCRIPT
   mkdir -p chroma_data uploads
   chmod 755 chroma_data uploads
   # 清理历史上可能 rsync 上去的 venv，减小 docker build context
-  rm -rf apps/api/venv apps/api/.venv 2>/dev/null || true
+  rm -rf apps/api/venv apps/api/.venv apps/api/.venv-test 2>/dev/null || true
 SCRIPT
 
 echo ">> 已同步到 ${REMOTE_DIR}"
@@ -164,10 +165,14 @@ echo ">> 保留远程数据目录: chroma_data, uploads（Chroma 向量数据，
 
 echo ""
 echo "=== 3/6 远程 Docker 构建 ==="
-echo ">> apps/api: python:3.11-slim + pip install + COPY app"
+echo ">> backend: 多阶段镜像 (requirements-core, 默认不含 torch/unstructured)"
 echo ">> frontend: turbo build @rag-web-ui/web (API_BASE_URL / WEB_BASE_URL -> NEXT_PUBLIC_*)"
 BUILD_API_URL="$(read_env_var API_BASE_URL)"
 BUILD_WEB_URL="$(read_env_var WEB_BASE_URL)"
+BUILD_INSTALL_HUGGINGFACE="$(read_env_var INSTALL_HUGGINGFACE)"
+if [[ -z "$BUILD_INSTALL_HUGGINGFACE" ]]; then
+  BUILD_INSTALL_HUGGINGFACE="false"
+fi
 if [[ -z "$BUILD_API_URL" ]]; then
   echo "错误: $ENV_FILE 中必须设置 API_BASE_URL（生产请使用 https://）"
   exit 1
@@ -175,6 +180,7 @@ fi
 if [[ "$BUILD_API_URL" != https://* ]]; then
   echo "警告: API_BASE_URL 不是 https://，HTTPS 站点会出现 Mixed Content"
 fi
+echo ">> INSTALL_HUGGINGFACE=${BUILD_INSTALL_HUGGINGFACE} (Ollama embed 生产请保持 false)"
 ssh "$REMOTE_HOST" "DOCKER='$DOCKER'" bash -s <<SCRIPT
   set -euo pipefail
   cd '$REMOTE_DIR'
@@ -182,9 +188,26 @@ ssh "$REMOTE_HOST" "DOCKER='$DOCKER'" bash -s <<SCRIPT
   export FRONTEND_PORT='${FRONTEND_PORT}'
   export API_BASE_URL='${BUILD_API_URL}'
   export WEB_BASE_URL='${BUILD_WEB_URL}'
+  export INSTALL_HUGGINGFACE='${BUILD_INSTALL_HUGGINGFACE}'
   \$DOCKER compose -f '$COMPOSE_FILE' --env-file '$ENV_FILE' build \\
     --build-arg API_BASE_URL="\${API_BASE_URL}" \\
     --build-arg WEB_BASE_URL="\${WEB_BASE_URL}"
+  echo ""
+  echo ">> Backend image size:"
+  \$DOCKER compose -f '$COMPOSE_FILE' images backend 2>/dev/null || true
+  \$DOCKER images --format 'table {{.Repository}}\t{{.Tag}}\t{{.Size}}' | head -n 1
+  \$DOCKER images --format 'table {{.Repository}}\t{{.Tag}}\t{{.Size}}' | grep -E 'backend|turing-rag' || true
+  echo ""
+  echo ">> Slim backend smoke test..."
+  \$DOCKER compose -f '$COMPOSE_FILE' --env-file '$ENV_FILE' run --rm --no-deps backend python -c "
+from app.main import app
+import importlib.util
+install_hf = '${BUILD_INSTALL_HUGGINGFACE}'
+if install_hf.lower() != 'true':
+    assert importlib.util.find_spec('sentence_transformers') is None
+    assert importlib.util.find_spec('unstructured') is None
+print('backend image import ok')
+"
 SCRIPT
 
 echo ""

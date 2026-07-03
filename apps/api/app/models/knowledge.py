@@ -5,6 +5,7 @@ from sqlalchemy import (
     JSON,
     TIMESTAMP,
     BigInteger,
+    Boolean,
     Column,
     DateTime,
     ForeignKey,
@@ -35,6 +36,7 @@ class KnowledgeBase(Base, TimestampMixin):
     icon = Column(String(64), nullable=True)
     icon_color = Column(String(32), nullable=True)
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    is_system = Column(Boolean, nullable=False, default=False, server_default="false")
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
     

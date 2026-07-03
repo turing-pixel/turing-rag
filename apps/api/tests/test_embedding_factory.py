@@ -115,3 +115,33 @@ class TestEmbeddingsFactoryOllama:
         mock_create.assert_called_once_with(
             model="bge-m3:latest", base_url="http://localhost:11434"
         )
+
+
+class TestEmbeddingsFactoryHuggingface:
+    @patch(
+        "app.services.embedding.embedding_factory.resolve_embedding_credentials"
+    )
+    @patch("app.services.embedding.embedding_factory.embeddings_provider_id")
+    def test_huggingface_missing_optional_packages(
+        self, mock_provider_id, mock_resolve_credentials
+    ):
+        from app.core.embedding_env import EmbeddingEnvCredentials
+
+        mock_provider_id.return_value = "huggingface"
+        mock_resolve_credentials.return_value = EmbeddingEnvCredentials(
+            provider="huggingface",
+            api_key="",
+            api_base="",
+            model="sentence-transformers/all-MiniLM-L6-v2",
+        )
+
+        with patch(
+            "builtins.__import__",
+            side_effect=lambda name, *args, **kwargs: (
+                (_ for _ in ()).throw(ImportError("optional package not installed"))
+                if name == "langchain_huggingface"
+                else __import__(name, *args, **kwargs)
+            ),
+        ):
+            with pytest.raises(ValueError, match="requirements-extras-huggingface"):
+                EmbeddingsFactory.create()

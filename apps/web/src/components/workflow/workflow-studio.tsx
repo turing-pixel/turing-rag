@@ -110,6 +110,7 @@ function WorkflowStudioInner({
   fullWidth = false,
   toolbar,
 }: WorkflowStudioProps) {
+  const { stepProgress, ...toolbarProps } = toolbar;
   const t = useTranslations("dashboard.workflows");
   const syncingFromProps = useRef(false);
 
@@ -363,17 +364,8 @@ function WorkflowStudioInner({
         fullWidth={fullWidth}
         toolbar={
           <WorkflowStudioToolbar
-            {...toolbar}
-            workflowUuid={workflowUuid}
-            templateKey={templateKey || toolbar.templateKey}
-            steps={steps}
-            inputSchema={inputSchema}
-            runInput={runInput}
-            onRunInputChange={onRunInputChange}
-            onBeforeTest={onBeforeTest}
+            {...toolbarProps}
             onAddStep={() => openAddStepDialog()}
-            onRunStatusChange={onRunStatusChange}
-            onTestRunComplete={() => setRunStatusByKey({})}
             panelMode={panelMode}
             onTogglePanel={togglePanel}
           />
@@ -393,22 +385,22 @@ function WorkflowStudioInner({
               onBeforeTest={onBeforeTest}
               onRunStatusChange={onRunStatusChange}
               onTestRunComplete={() => setRunStatusByKey({})}
-              productionRunning={toolbar.running}
-              productionProgress={toolbar.stepProgress}
-              onProductionRun={toolbar.onProductionRun}
+              productionRunning={toolbarProps.running}
+              productionProgress={stepProgress}
+              onProductionRun={toolbarProps.onProductionRun}
             />
           ) : panelMode === "runs" ? (
-            <WorkflowRunsPanel runs={toolbar.runs} onClose={() => setPanelMode(null)} />
+            <WorkflowRunsPanel runs={toolbarProps.runs} onClose={() => setPanelMode(null)} />
           ) : panelMode === "automation" ? (
             <WorkflowAutomationPanel
-              webhooks={toolbar.webhooks}
-              schedules={toolbar.schedules}
-              webhookUrl={toolbar.webhookUrl}
-              onWebhookUrlChange={toolbar.onWebhookUrlChange}
-              cronExpr={toolbar.cronExpr}
-              onCronExprChange={toolbar.onCronExprChange}
-              onAddWebhook={toolbar.onAddWebhook}
-              onAddSchedule={toolbar.onAddSchedule}
+              webhooks={toolbarProps.webhooks}
+              schedules={toolbarProps.schedules}
+              webhookUrl={toolbarProps.webhookUrl}
+              onWebhookUrlChange={toolbarProps.onWebhookUrlChange}
+              cronExpr={toolbarProps.cronExpr}
+              onCronExprChange={toolbarProps.onCronExprChange}
+              onAddWebhook={toolbarProps.onAddWebhook}
+              onAddSchedule={toolbarProps.onAddSchedule}
               onClose={() => setPanelMode(null)}
             />
           ) : null

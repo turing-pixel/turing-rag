@@ -1,33 +1,6 @@
-fastapi>=0.104.1
-uvicorn>=0.24.0
-python-jose>=3.3.0
-python-multipart>=0.0.6
-langchain>=0.3.0
-langchain-community>=0.0.10
-langchain-openai>=0.3.3
-langchain-chroma>=0.2.0
-# Pin 1.x; API uses HttpClient only (see chroma_client.py).
-chromadb>=1.0.0,<1.6
-langchain-qdrant>=0.2.0
-chroma-hnswlib>=0.7.3
-BCrypt==4.0.1
-SQLAlchemy>=2.0.23
-alembic>=1.12.1
-psycopg2-binary>=2.9.9
-minio>=7.2.0
-python-docx>=0.8.11
-pypdf>=3.0.0
-unstructured>=0.10.30
-markdown>=3.0.0
-unstructured[md]>=0.10.0
-openai>=1.30.0
-email-validator
-httpx>=0.27.0
-croniter>=2.0.0
-python-ulid>=2.2.0
-dashscope>=1.13.6
-langchain-deepseek==0.1.1
-langchain-ollama==0.2.3
-langchain-huggingface>=0.1.0
-sentence-transformers>=2.2.0
-docx2txt==0.8
+# Default install for local dev and CI (slim stack).
+-r requirements-core.txt
+
+# Optional HuggingFace provider (large):
+#   pip install -r requirements-extras-huggingface.txt
+# Docker production image: set build-arg INSTALL_HUGGINGFACE=true to include these.

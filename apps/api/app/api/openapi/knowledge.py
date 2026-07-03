@@ -8,7 +8,7 @@ from app import models
 from app.db.session import get_db
 from app.core.security import get_api_key_user
 from app.core.config import settings
-from app.services.embedding.embedding_config_service import create_user_embeddings
+from app.services.kb_embeddings import create_embeddings_for_kb
 from app.services.kb_resolve import require_kb_for_user
 
 router = APIRouter()
@@ -28,7 +28,7 @@ def query_knowledge_base(
     try:
         kb = require_kb_for_user(db, kb_uuid, current_user.id)
 
-        embeddings = create_user_embeddings(db, current_user.id)
+        embeddings = create_embeddings_for_kb(db, kb)
 
         vector_store = VectorStoreFactory.create(
             store_type=settings.VECTOR_STORE_TYPE,

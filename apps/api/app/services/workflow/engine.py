@@ -24,7 +24,36 @@ from app.services.workflow.steps import execute_step
 logger = logging.getLogger(__name__)
 
 
-def _ordered_steps_from_graph(graph: dict[str, Any] | None) -> list[dict[str, Any]] | None:
+def _index_steps_by_key(steps: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    indexed: dict[str, dict[str, Any]] = {}
+    for step in steps:
+        key = step.get("key")
+        if key:
+            indexed[key] = step
+    return indexed
+
+
+def _merge_graph_step_definition(
+    step_key: str,
+    node: dict[str, Any],
+    *,
+    resolved_by_key: dict[str, dict[str, Any]],
+    steps_map: dict[str, Any],
+) -> dict[str, Any]:
+    """Merge template/step_schema fields with graph overrides (order + studio edits)."""
+    merged = dict(resolved_by_key.get(step_key) or {})
+    override = steps_map.get(step_key) or node.get("data", {}).get("step") or {}
+    if isinstance(override, dict):
+        merged.update(override)
+    merged.setdefault("key", step_key)
+    merged.setdefault("type", node.get("type") or merged.get("type"))
+    return merged
+
+
+def _ordered_steps_from_graph(
+    graph: dict[str, Any] | None,
+    resolved_steps: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]] | None:
     if not graph:
         return None
     nodes = graph.get("nodes") or []
@@ -56,15 +85,19 @@ def _ordered_steps_from_graph(graph: dict[str, Any] | None) -> list[dict[str, An
     if len(ordered_ids) != len(node_by_id):
         return None
 
+    resolved_by_key = _index_steps_by_key(resolved_steps or [])
     steps_map = graph.get("stepDefinitions") or {}
     result: list[dict[str, Any]] = []
-    for nid in ordered_ids:
-        node = node_by_id[nid]
-        step_def = steps_map.get(nid) or node.get("data", {}).get("step") or {}
-        step = dict(step_def)
-        step.setdefault("key", nid)
-        step.setdefault("type", node.get("type") or step.get("type"))
-        result.append(step)
+    for step_key in ordered_ids:
+        node = node_by_id[step_key]
+        result.append(
+            _merge_graph_step_definition(
+                step_key,
+                node,
+                resolved_by_key=resolved_by_key,
+                steps_map=steps_map,
+            )
+        )
     return result
 
 
@@ -72,7 +105,7 @@ def resolve_execution_steps(
     resolved_steps: list[dict[str, Any]],
     graph: dict[str, Any] | None,
 ) -> list[dict[str, Any]]:
-    graph_steps = _ordered_steps_from_graph(graph)
+    graph_steps = _ordered_steps_from_graph(graph, resolved_steps)
     if graph_steps:
         return graph_steps
     return resolved_steps

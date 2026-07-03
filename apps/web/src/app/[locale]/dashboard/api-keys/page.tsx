@@ -65,8 +65,8 @@ export default function APIKeysPage() {
 
   const fetchAPIKeys = async () => {
     try {
-      const data = await api.get("/api/api-keys");
-      setApiKeys(data);
+      const data = await api.get<APIKey[]>("/api/api-keys");
+      setApiKeys(data ?? []);
     } catch {
       toast.error(tToast("apiKeysLoadError"));
     } finally {
@@ -86,12 +86,14 @@ export default function APIKeysPage() {
 
     setIsCreating(true);
     try {
-      const data = await api.post("/api/api-keys", {
+      const data = await api.post<APIKey>("/api/api-keys", {
         name: newKeyName,
         is_active: true,
       });
 
-      setApiKeys([...apiKeys, data]);
+      if (data) {
+        setApiKeys([...apiKeys, data]);
+      }
       setNewKeyName("");
       setIsDialogOpen(false);
       toast.success(tToast("apiKeyCreateSuccess"));

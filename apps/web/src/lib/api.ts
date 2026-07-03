@@ -67,7 +67,10 @@ export async function parseHttpErrorResponse(response: Response): Promise<string
   }
 }
 
-async function fetchApi(path: string, options: FetchOptions = {}) {
+async function fetchApi<T = any>(
+  path: string,
+  options: FetchOptions = {}
+): Promise<T> {
   const {
     data,
     headers: customHeaders = {},
@@ -125,15 +128,15 @@ async function fetchApi(path: string, options: FetchOptions = {}) {
     }
 
     if (response.status === 204) {
-      return undefined;
+      return undefined as T;
     }
 
     const text = await response.text();
     if (!text.trim()) {
-      return undefined;
+      return undefined as T;
     }
 
-    return JSON.parse(text) as unknown;
+    return JSON.parse(text) as T;
   } catch (error) {
     if (error instanceof ApiError) {
       throw error;
@@ -151,18 +154,27 @@ async function fetchApi(path: string, options: FetchOptions = {}) {
 
 // Helper methods for common HTTP methods
 export const api = {
-  get: (url: string, options?: Omit<FetchOptions, 'method'>) =>
-    fetchApi(url, { ...options, method: 'GET' }),
+  get: <T = any>(url: string, options?: Omit<FetchOptions, 'method'>) =>
+    fetchApi<T>(url, { ...options, method: 'GET' }),
 
-  post: (url: string, data?: any, options?: Omit<FetchOptions, 'method'>) =>
-    fetchApi(url, { ...options, method: 'POST', data }),
+  post: <T = any>(
+    url: string,
+    data?: any,
+    options?: Omit<FetchOptions, 'method'>
+  ) => fetchApi<T>(url, { ...options, method: 'POST', data }),
 
-  put: (url: string, data?: any, options?: Omit<FetchOptions, 'method'>) =>
-    fetchApi(url, { ...options, method: 'PUT', data }),
+  put: <T = any>(
+    url: string,
+    data?: any,
+    options?: Omit<FetchOptions, 'method'>
+  ) => fetchApi<T>(url, { ...options, method: 'PUT', data }),
 
   delete: (url: string, options?: Omit<FetchOptions, 'method'>) =>
     fetchApi(url, { ...options, method: 'DELETE' }),
 
-  patch: (url: string, data?: any, options?: Omit<FetchOptions, 'method'>) =>
-    fetchApi(url, { ...options, method: 'PATCH', data }),
+  patch: <T = any>(
+    url: string,
+    data?: any,
+    options?: Omit<FetchOptions, 'method'>
+  ) => fetchApi<T>(url, { ...options, method: 'PATCH', data }),
 };

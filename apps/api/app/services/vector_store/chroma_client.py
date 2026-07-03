@@ -21,17 +21,25 @@ CHROMA_CONNECT_RETRIES = 5
 CHROMA_CONNECT_BASE_DELAY_S = 0.3
 
 
-def _is_transient_chroma_error(exc: BaseException) -> bool:
+def is_transient_chroma_error(exc: BaseException) -> bool:
     """502/503 from local Chroma HTTP often means the server is still starting or overloaded."""
     import httpx
 
     if isinstance(exc, httpx.HTTPStatusError):
         return exc.response.status_code in (502, 503, 504)
+    cause = exc.__cause__
+    if cause is not None and cause is not exc and is_transient_chroma_error(cause):
+        return True
     msg = str(exc).lower()
     return any(
         token in msg
         for token in ("502", "503", "504", "bad gateway", "connection refused")
     )
+
+
+def invalidate_chroma_client_cache() -> None:
+    with _chroma_lock:
+        _chroma_clients.clear()
 
 
 def _verify_http_client(client: ClientAPI) -> None:
@@ -48,7 +56,7 @@ def _create_http_client(host: str, port: int) -> ClientAPI:
             return client
         except Exception as exc:
             last_error = exc
-            if attempt >= CHROMA_CONNECT_RETRIES or not _is_transient_chroma_error(exc):
+            if attempt >= CHROMA_CONNECT_RETRIES or not is_transient_chroma_error(exc):
                 break
             delay = CHROMA_CONNECT_BASE_DELAY_S * (2 ** (attempt - 1))
             logger.warning(

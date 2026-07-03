@@ -53,5 +53,6 @@ export function getWebBase(): string {
       `${window.location.protocol}//${window.location.host}`
     );
   }
-  return "http://localhost:3000";
+  const port = process.env.FRONTEND_PORT || "3100";
+  return `http://localhost:${port}`;
 }

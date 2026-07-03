@@ -7,7 +7,10 @@
 #     -> CHROMA_URL=http://host.docker.internal:28100
 services:
   backend:
-    build: ./apps/api
+    build:
+      context: ./apps/api
+      args:
+        INSTALL_HUGGINGFACE: ${INSTALL_HUGGINGFACE:-false}
     env_file:
       - .env.production
     extra_hosts:

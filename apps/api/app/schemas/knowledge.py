@@ -22,7 +22,7 @@ class KnowledgeBaseBase(BaseModel):
         return normalize_kb_icon_color(value)
 
 class KnowledgeBaseCreate(KnowledgeBaseBase):
-    pass
+    is_system: bool = False
 
 class KnowledgeBaseUpdate(BaseModel):
     name: Optional[str] = None
@@ -102,8 +102,56 @@ class DocumentResponse(DocumentBase):
 class DocumentDetailResponse(DocumentResponse):
     chunk_count: int = 0
 
+
+class ProcessingTaskSummary(ProcessingTaskBase):
+    """Latest processing task on a document (list views)."""
+
+    id: int
+    document_id: Optional[int] = None
+    knowledge_base_uuid: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class DocumentListItem(BaseModel):
+    """Lightweight document row for paginated KB document lists."""
+
+    id: int
+    file_name: str
+    file_size: int
+    content_type: str
+    knowledge_base_uuid: str
+    created_at: datetime
+    updated_at: datetime
+    latest_task: Optional[ProcessingTaskSummary] = None
+
+
+class DocumentListPage(BaseModel):
+    items: List[DocumentListItem]
+    total: int
+    skip: int
+    limit: int
+
+
+class KnowledgeBaseListItem(KnowledgeBaseBase):
+    """Lightweight list row: metadata + document count (no nested documents)."""
+
+    uuid: str
+    is_system: bool = False
+    can_write: bool = True
+    created_at: datetime
+    updated_at: datetime
+    document_count: int = 0
+
+
+class KnowledgeBaseDetailResponse(KnowledgeBaseListItem):
+    """KB metadata for detail header (no nested documents)."""
+
+
 class KnowledgeBaseResponse(KnowledgeBaseBase):
     uuid: str
+    is_system: bool = False
+    can_write: bool = True
     created_at: datetime
     updated_at: datetime
     documents: List[DocumentResponse] = []

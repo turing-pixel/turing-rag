@@ -1,5 +1,6 @@
 venv
 .venv
+.venv-test
 __pycache__
 *.pyc
 *.pyo
@@ -9,3 +10,7 @@ __pycache__
 .git
 .env
 .env.*
+tests
+uploads
+*.md
+!app/**/*.md

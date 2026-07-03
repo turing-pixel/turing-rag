@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "@/i18n/navigation";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { Checkbox } from "@/components/ui/checkbox";
 
 export default function NewKnowledgeBasePage() {
   const router = useRouter();
@@ -26,6 +27,21 @@ export default function NewKnowledgeBasePage() {
   const [icon, setIcon] = useState<KbIconName>(DEFAULT_KB_ICON);
   const [iconColor, setIconColor] = useState<KbIconColor>(DEFAULT_KB_ICON_COLOR);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isSuperuser, setIsSuperuser] = useState(false);
+  const [createAsSystem, setCreateAsSystem] = useState(false);
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        const profile = await api.get<{ is_superuser: boolean }>(
+          "/api/auth/me"
+        );
+        setIsSuperuser(Boolean(profile.is_superuser));
+      } catch {
+        setIsSuperuser(false);
+      }
+    })();
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -42,6 +58,7 @@ export default function NewKnowledgeBasePage() {
         description,
         icon,
         icon_color: iconColor,
+        is_system: isSuperuser && createAsSystem,
       });
 
       router.push(`/dashboard/knowledge/${data.uuid}`);
@@ -96,6 +113,26 @@ export default function NewKnowledgeBasePage() {
               placeholder={tKb("descPlaceholderCreate")}
             />
           </div>
+
+          {isSuperuser ? (
+            <div className="flex items-start gap-3 rounded-lg border border-border p-4">
+              <Checkbox
+                id="create-as-system"
+                checked={createAsSystem}
+                onCheckedChange={(checked) =>
+                  setCreateAsSystem(checked === true)
+                }
+              />
+              <div className="space-y-1">
+                <Label htmlFor="create-as-system" className="font-medium">
+                  {tKb("createAsSystem")}
+                </Label>
+                <p className="text-sm text-muted-foreground">
+                  {tKb("createAsSystemHint")}
+                </p>
+              </div>
+            </div>
+          ) : null}
 
           {error ? (
             <p className="text-sm text-destructive" role="alert">

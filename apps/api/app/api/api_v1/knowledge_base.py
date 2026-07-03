@@ -18,17 +18,30 @@ from app.core.security import get_current_user
 from app.models.knowledge import KnowledgeBase, Document, ProcessingTask, DocumentChunk, DocumentUpload
 from app.schemas.knowledge import (
     KnowledgeBaseCreate,
+    KnowledgeBaseDetailResponse,
+    KnowledgeBaseListItem,
     KnowledgeBaseResponse,
     KnowledgeBaseUpdate,
+    DocumentListPage,
     DocumentResponse,
     DocumentDetailResponse,
     PreviewRequest,
 )
-from app.services.kb_resolve import require_kb_for_user
+from app.services.kb_access import list_readable_knowledge_bases_with_counts
+from app.services.kb_embeddings import create_embeddings_for_kb
+from app.services.kb_resolve import (
+    assert_can_create_system_kb,
+    require_kb_for_user,
+    require_kb_write_access,
+)
 from app.services.document_mappers import document_to_detail_response
-from app.services.kb_response import serialize_kb_response
+from app.services.kb_documents import count_kb_documents, list_kb_documents
+from app.services.kb_response import (
+    serialize_kb_detail_response,
+    serialize_kb_list_item,
+    serialize_kb_response,
+)
 from app.services.document_processor import (
-    process_document_background,
     upload_document,
     preview_document,
     PreviewResult,
@@ -36,13 +49,12 @@ from app.services.document_processor import (
     queue_document_reprocess,
     delete_knowledge_base_document,
     DocumentDeleteError,
+    run_document_tasks_sequentially,
 )
 from app.core.config import settings
 from app.core.minio import get_minio_client
 from minio.error import MinioException
 from app.services.vector_store import VectorStoreFactory
-from app.services.embedding.embedding_config_service import create_user_embeddings
-
 router = APIRouter()
 
 logger = logging.getLogger(__name__)
@@ -73,20 +85,22 @@ def create_knowledge_base(
     """
     Create new knowledge base.
     """
+    assert_can_create_system_kb(current_user, kb_in.is_system)
     kb = KnowledgeBase(
         name=kb_in.name,
         description=kb_in.description,
         icon=kb_in.icon,
         icon_color=kb_in.icon_color,
-        user_id=current_user.id
+        user_id=current_user.id,
+        is_system=kb_in.is_system,
     )
     db.add(kb)
     db.commit()
     db.refresh(kb)
     logger.info(f"Knowledge base created: {kb.name} for user {current_user.id}")
-    return serialize_kb_response(kb)
+    return serialize_kb_response(kb, current_user=current_user)
 
-@router.get("", response_model=List[KnowledgeBaseResponse])
+@router.get("", response_model=List[KnowledgeBaseListItem])
 def get_knowledge_bases(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
@@ -94,18 +108,17 @@ def get_knowledge_bases(
     limit: int = 100
 ) -> Any:
     """
-    Retrieve knowledge bases.
+    Retrieve knowledge bases (metadata + document_count; no nested documents).
     """
-    knowledge_bases = (
-        db.query(KnowledgeBase)
-        .filter(KnowledgeBase.user_id == current_user.id)
-        .offset(skip)
-        .limit(limit)
-        .all()
+    rows = list_readable_knowledge_bases_with_counts(
+        db, current_user.id, skip=skip, limit=limit
     )
-    return [serialize_kb_response(kb) for kb in knowledge_bases]
+    return [
+        serialize_kb_list_item(kb, document_count=count, current_user=current_user)
+        for kb, count in rows
+    ]
 
-@router.get("/{kb_uuid}", response_model=KnowledgeBaseResponse)
+@router.get("/{kb_uuid}", response_model=KnowledgeBaseDetailResponse)
 def get_knowledge_base(
     *,
     db: Session = Depends(get_db),
@@ -113,21 +126,37 @@ def get_knowledge_base(
     current_user: User = Depends(get_current_user)
 ) -> Any:
     """
-    Get knowledge base by ID.
+    Get knowledge base metadata (no nested documents; use GET /{uuid}/documents).
     """
-    from sqlalchemy.orm import joinedload
-
-    base = require_kb_for_user(db, kb_uuid, current_user.id)
-    kb = (
-        db.query(KnowledgeBase)
-        .options(
-            joinedload(KnowledgeBase.documents)
-            .joinedload(Document.processing_tasks)
-        )
-        .filter(KnowledgeBase.id == base.id)
-        .first()
+    kb = require_kb_for_user(db, kb_uuid, current_user.id)
+    document_count = count_kb_documents(db, kb.id)
+    return serialize_kb_detail_response(
+        kb, document_count=document_count, current_user=current_user
     )
-    return serialize_kb_response(kb)
+
+
+@router.get("/{kb_uuid}/documents", response_model=DocumentListPage)
+def list_knowledge_base_documents(
+    *,
+    db: Session = Depends(get_db),
+    kb_uuid: str,
+    current_user: User = Depends(get_current_user),
+    skip: int = Query(0, ge=0),
+    limit: int = Query(50, ge=1, le=200),
+    q: str | None = Query(None, description="Filter by file name (substring)"),
+) -> Any:
+    """
+    Paginated documents for a knowledge base (latest processing task per row).
+    """
+    kb = require_kb_for_user(db, kb_uuid, current_user.id)
+    return list_kb_documents(
+        db,
+        kb.id,
+        kb.uuid,
+        skip=skip,
+        limit=limit,
+        search_query=q,
+    )
 
 @router.put("/{kb_uuid}", response_model=KnowledgeBaseResponse)
 def update_knowledge_base(
@@ -140,7 +169,7 @@ def update_knowledge_base(
     """
     Update knowledge base.
     """
-    kb = require_kb_for_user(db, kb_uuid, current_user.id)
+    kb = require_kb_write_access(db, kb_uuid, current_user)
 
     update_data = kb_in.model_dump(exclude_unset=True)
     if not update_data:
@@ -181,7 +210,7 @@ def update_knowledge_base(
     db.refresh(kb)
 
     logger.info(f"Knowledge base updated: {kb.name} for user {current_user.id}")
-    return serialize_kb_response(kb)
+    return serialize_kb_response(kb, current_user=current_user)
 
 @router.delete("/{kb_uuid}")
 async def delete_knowledge_base(
@@ -195,7 +224,7 @@ async def delete_knowledge_base(
     """
     logger = logging.getLogger(__name__)
     
-    kb = require_kb_for_user(db, kb_uuid, current_user.id)
+    kb = require_kb_write_access(db, kb_uuid, current_user)
     kb_internal_id = kb.id
 
     try:
@@ -204,7 +233,7 @@ async def delete_knowledge_base(
 
         # Initialize services
         minio_client = get_minio_client()
-        embeddings = create_user_embeddings(db, current_user.id)
+        embeddings = create_embeddings_for_kb(db, kb)
 
         vector_store = VectorStoreFactory.create(
             store_type=settings.VECTOR_STORE_TYPE,
@@ -267,7 +296,7 @@ async def upload_kb_documents(
     """
     Upload multiple documents to MinIO.
     """
-    kb = require_kb_for_user(db, kb_uuid, current_user.id)
+    kb = require_kb_write_access(db, kb_uuid, current_user)
     kb_internal_id = kb.id
 
     results = []
@@ -341,23 +370,21 @@ async def preview_kb_documents(
     """
     Preview multiple documents' chunks.
     """
-    kb = require_kb_for_user(db, kb_uuid, current_user.id)
+    kb = require_kb_write_access(db, kb_uuid, current_user)
     kb_internal_id = kb.id
     results = {}
     for doc_id in preview_request.document_ids:
-        document = db.query(Document).join(KnowledgeBase).filter(
+        document = db.query(Document).filter(
             Document.id == doc_id,
             Document.knowledge_base_id == kb_internal_id,
-            KnowledgeBase.user_id == current_user.id
         ).first()
         
         if document:
             file_path = document.file_path
         else:
-            upload = db.query(DocumentUpload).join(KnowledgeBase).filter(
+            upload = db.query(DocumentUpload).filter(
                 DocumentUpload.id == doc_id,
                 DocumentUpload.knowledge_base_id == kb_internal_id,
-                KnowledgeBase.user_id == current_user.id
             ).first()
             
             if not upload:
@@ -387,7 +414,7 @@ async def process_kb_documents(
     """
     start_time = time.time()
 
-    kb = require_kb_for_user(db, kb_uuid, current_user.id)
+    kb = require_kb_write_access(db, kb_uuid, current_user)
     kb_internal_id = kb.id
 
     task_info = []
@@ -466,7 +493,7 @@ async def reprocess_document(
     """
     Re-run chunking and embedding for one existing document (e.g. after changing embedding model).
     """
-    kb = require_kb_for_user(db, kb_uuid, current_user.id)
+    kb = require_kb_write_access(db, kb_uuid, current_user)
 
     try:
         return queue_document_reprocess(db, kb.id, doc_id)
@@ -484,25 +511,20 @@ async def retry_failed_documents(
     Re-run embedding for tasks that failed (e.g. Ollama unreachable).
     Files are loaded from MinIO permanent storage when local temp is gone.
     """
-    kb = require_kb_for_user(db, kb_uuid, current_user.id)
+    kb = require_kb_write_access(db, kb_uuid, current_user)
 
     result = await queue_retry_failed_processing_tasks(kb.id)
     return result
 
 
 async def add_processing_tasks_to_queue(task_data, kb_id):
-    """Helper function to add document processing tasks to the queue without blocking the main response."""
-    for data in task_data:
-        asyncio.create_task(
-            process_document_background(
-                data["temp_path"],
-                data["file_name"],
-                kb_id,
-                data["task_id"],
-                None
-            )
-        )
-    logger.info(f"Added {len(task_data)} document processing tasks to queue")
+    """Enqueue background processing without blocking the HTTP response."""
+    logger.info(
+        "Queued %s document(s) for sequential background processing (kb %s)",
+        len(task_data),
+        kb_id,
+    )
+    asyncio.create_task(run_document_tasks_sequentially(task_data, kb_id))
 
 @router.post("/cleanup")
 async def cleanup_temp_files(
@@ -596,11 +618,9 @@ async def get_document(
     document = (
         db.query(Document)
         .options(joinedload(Document.processing_tasks))
-        .join(KnowledgeBase)
         .filter(
             Document.id == doc_id,
             Document.knowledge_base_id == kb.id,
-            KnowledgeBase.user_id == current_user.id
         )
         .first()
     )
@@ -629,14 +649,12 @@ async def delete_document(
     """
     Delete a document and associated vectors, chunks, processing tasks, and storage.
     """
-    kb = require_kb_for_user(db, kb_uuid, current_user.id)
+    kb = require_kb_write_access(db, kb_uuid, current_user)
     document = (
         db.query(Document)
-        .join(KnowledgeBase)
         .filter(
             Document.id == doc_id,
             Document.knowledge_base_id == kb.id,
-            KnowledgeBase.user_id == current_user.id,
         )
         .first()
     )
@@ -668,7 +686,7 @@ async def test_retrieval(
     try:
         kb = require_kb_for_user(db, request.kb_uuid, current_user.id)
 
-        embeddings = create_user_embeddings(db, current_user.id)
+        embeddings = create_embeddings_for_kb(db, kb)
 
         vector_store = VectorStoreFactory.create(
             store_type=settings.VECTOR_STORE_TYPE,

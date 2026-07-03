@@ -3,16 +3,19 @@
   "private": true,
   "packageManager": "pnpm@9.4.0",
   "scripts": {
-    "dev": "sh scripts/dev-chroma.sh && turbo dev",
+    "dev": "sh scripts/dev-chroma.sh && sh scripts/dev-app.sh",
     "dev:chroma": "sh scripts/dev-chroma.sh",
     "dev:chroma:stop": "sh scripts/dev-chroma-stop.sh",
-    "dev:app": "turbo dev",
+    "dev:app": "sh scripts/dev-app.sh",
+    "dev:api": "sh apps/api/scripts/dev.sh",
     "build": "turbo build",
     "lint": "turbo lint",
     "test": "turbo test",
     "test:ci": "turbo test:ci",
-    "reset-data": "pnpm --filter @rag-web-ui/api reset-data",
-    "reset-data:dry-run": "pnpm --filter @rag-web-ui/api reset-data:dry-run"
+    "reset-data": "sh apps/api/scripts/reset_data.sh",
+    "reset-data:dry-run": "sh apps/api/scripts/reset_data.sh --dry-run",
+    "bulk-import-kb": "sh scripts/bulk_import_kb.sh",
+    "bulk-import-kb:dry-run": "sh scripts/bulk_import_kb.sh --dry-run"
   },
   "devDependencies": {
     "turbo": "^2.9.0"

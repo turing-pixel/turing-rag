@@ -3,6 +3,7 @@ import logging
 import os
 import hashlib
 import tempfile
+import time
 import traceback
 from datetime import datetime
 from app.db.session import SessionLocal
@@ -12,8 +13,7 @@ from fastapi import UploadFile
 from langchain_community.document_loaders import (
     PyPDFLoader,
     Docx2txtLoader,
-    UnstructuredMarkdownLoader,
-    TextLoader
+    TextLoader,
 )
 from langchain.text_splitter import RecursiveCharacterTextSplitter
 from langchain_core.documents import Document as LangchainDocument
@@ -25,8 +25,6 @@ from app.core.minio import get_minio_client
 from app.models.knowledge import KnowledgeBase, ProcessingTask, Document, DocumentChunk
 from app.services.chunk_record import ChunkRecord
 import uuid
-from langchain.text_splitter import RecursiveCharacterTextSplitter
-from langchain_community.document_loaders import UnstructuredFileLoader
 from minio.error import MinioException
 from minio import Minio
 from app.services.vector_store import VectorStoreFactory
@@ -51,6 +49,9 @@ def _kb_uuid_for_internal_id(db: Session, kb_id: int) -> str:
 
 EMBED_BATCH_SIZE = 64
 CHUNK_PROGRESS_COMMIT_EVERY = 10
+EMBED_MAX_ATTEMPTS = 5
+EMBED_RETRY_BASE_DELAY_SECONDS = 2.0
+EMBED_RETRY_MAX_DELAY_SECONDS = 30.0
 
 # Run sync processing off the event loop so GET /documents/tasks stays fast.
 # Local Chroma HTTP (chroma run) often returns 502 under concurrent identity checks.
@@ -110,6 +111,65 @@ def _fail_processing_task(
 
 def _permanent_minio_path(kb_id: int, file_name: str) -> str:
     return f"kb_{kb_id}/{file_name}"
+
+
+def _format_processing_error(error: Exception) -> str:
+    parts: list[str] = []
+    current: BaseException | None = error
+    while current is not None:
+        text = str(current).strip()
+        if text and text not in parts:
+            parts.append(text)
+        current = current.__cause__
+    return " | ".join(parts) if parts else repr(error)
+
+
+def _is_transient_embedding_error(error: Exception) -> bool:
+    from app.services.vector_store.chroma_client import is_transient_chroma_error
+
+    if is_transient_chroma_error(error):
+        return True
+    message = str(error).lower()
+    if "status code: 502" in message or "status code: 503" in message:
+        return True
+    if "status code: 504" in message or "bad gateway" in message:
+        return True
+    if "connection" in message and ("refused" in message or "reset" in message):
+        return True
+    if "timeout" in message or "temporarily unavailable" in message:
+        return True
+    return False
+
+
+def _add_documents_with_retry(
+    vector_store: BaseVectorStore,
+    batch: list[LangchainDocument],
+    *,
+    task_id: int,
+    logger: logging.Logger,
+) -> None:
+    delay = EMBED_RETRY_BASE_DELAY_SECONDS
+    last_error: Exception | None = None
+    for attempt in range(1, EMBED_MAX_ATTEMPTS + 1):
+        try:
+            vector_store.add_documents(batch)
+            return
+        except Exception as error:
+            last_error = error
+            if not _is_transient_embedding_error(error) or attempt >= EMBED_MAX_ATTEMPTS:
+                raise
+            logger.warning(
+                "Task %s: embedding batch failed (attempt %s/%s), retry in %.1fs: %s",
+                task_id,
+                attempt,
+                EMBED_MAX_ATTEMPTS,
+                delay,
+                error,
+            )
+            time.sleep(delay)
+            delay = min(delay * 2, EMBED_RETRY_MAX_DELAY_SECONDS)
+    if last_error:
+        raise last_error
 
 
 def _download_minio_to_temp(
@@ -443,18 +503,7 @@ async def preview_document(file_path: str, chunk_size: int = 1000, chunk_overlap
             should_cleanup = True
     
     try:
-        # Select appropriate loader
-        if ext == ".pdf":
-            loader = PyPDFLoader(temp_path)
-        elif ext == ".docx":
-            loader = Docx2txtLoader(temp_path)
-        elif ext == ".md":
-            loader = UnstructuredMarkdownLoader(temp_path)
-        else:  # Default to text loader
-            loader = TextLoader(temp_path)
-        
-        # Load and split the document
-        documents = loader.load()
+        documents = _document_loader_for_path(temp_path, ext).load()
         text_splitter = RecursiveCharacterTextSplitter(
             chunk_size=chunk_size,
             chunk_overlap=chunk_overlap
@@ -489,16 +538,18 @@ def _safe_workflow_upload_name(file_name: str | None) -> str:
     return cleaned or "document"
 
 
+def _document_loader_for_path(temp_path: str, ext: str):
+    """Pick a lightweight loader (no unstructured dependency)."""
+    normalized = ext.lower()
+    if normalized == ".pdf":
+        return PyPDFLoader(temp_path)
+    if normalized == ".docx":
+        return Docx2txtLoader(temp_path)
+    return TextLoader(temp_path, encoding="utf-8")
+
+
 def _load_langchain_documents(temp_path: str, ext: str) -> List[LangchainDocument]:
-    if ext == ".pdf":
-        loader = PyPDFLoader(temp_path)
-    elif ext == ".docx":
-        loader = Docx2txtLoader(temp_path)
-    elif ext == ".md":
-        loader = UnstructuredMarkdownLoader(temp_path)
-    else:
-        loader = TextLoader(temp_path)
-    return loader.load()
+    return _document_loader_for_path(temp_path, ext).load()
 
 
 async def extract_workflow_document_text(file: UploadFile) -> dict[str, object]:
@@ -587,18 +638,8 @@ def _process_document_in_worker(
             _update_task_progress(
                 task, db, _PROGRESS_READ, "Reading document", commit=True
             )
-            # 选择合适的加载器
-            if ext == ".pdf":
-                loader = PyPDFLoader(local_temp_path)
-            elif ext == ".docx":
-                loader = Docx2txtLoader(local_temp_path)
-            elif ext == ".md":
-                loader = UnstructuredMarkdownLoader(local_temp_path)
-            else:  # 默认使用文本加载器
-                loader = TextLoader(local_temp_path)
-
             logger.info(f"Task {task_id}: Loading document content")
-            documents = loader.load()
+            documents = _document_loader_for_path(local_temp_path, ext).load()
             _update_task_progress(
                 task, db, _PROGRESS_LOAD, "Document loaded", commit=True
             )
@@ -630,7 +671,10 @@ def _process_document_in_worker(
                     embedding_function=embeddings,
                 )
             except Exception as e:
-                raise RuntimeError(f"Vector store initialization failed: {e}") from e
+                detail = _format_processing_error(e)
+                raise RuntimeError(
+                    f"Vector store initialization failed: {detail}"
+                ) from e
 
             permanent_path = _permanent_minio_path(kb_id, file_name)
             existing_document = (
@@ -761,7 +805,9 @@ def _process_document_in_worker(
             else:
                 for start in range(0, total_chunks, EMBED_BATCH_SIZE):
                     batch = chunks[start : start + EMBED_BATCH_SIZE]
-                    vector_store.add_documents(batch)
+                    _add_documents_with_retry(
+                        vector_store, batch, task_id=task_id, logger=logger
+                    )
                     done = min(start + len(batch), total_chunks)
                     pct = _PROGRESS_EMBED_START + int(
                         embed_span * done / total_chunks
@@ -839,6 +885,21 @@ async def process_document_background(
         )
 
 
+async def run_document_tasks_sequentially(
+    task_specs: list[dict],
+    kb_id: int,
+) -> None:
+    """Process many files one after another (bulk import / retry-failed)."""
+    for spec in task_specs:
+        await process_document_background(
+            spec["temp_path"],
+            spec["file_name"],
+            kb_id,
+            spec["task_id"],
+            None,
+        )
+
+
 def queue_document_reprocess(
     db: Session,
     kb_id: int,
@@ -906,6 +967,7 @@ async def queue_retry_failed_processing_tasks(kb_id: int) -> dict:
             )
             .all()
         )
+        retry_specs: list[dict] = []
         for task in failed_tasks:
             upload = task.document_upload
             if not upload:
@@ -916,15 +978,16 @@ async def queue_retry_failed_processing_tasks(kb_id: int) -> dict:
             task.progress_message = None
             task.error_message = None
             db.commit()
-            asyncio.create_task(
-                process_document_background(
-                    upload.temp_path,
-                    upload.file_name,
-                    kb_id,
-                    task.id,
-                )
+            retry_specs.append(
+                {
+                    "temp_path": upload.temp_path,
+                    "file_name": upload.file_name,
+                    "task_id": task.id,
+                }
             )
             queued += 1
+        if retry_specs:
+            asyncio.create_task(run_document_tasks_sequentially(retry_specs, kb_id))
         logger.info(
             "KB %s: queued %s failed tasks for re-embedding (%s skipped)",
             kb_id,

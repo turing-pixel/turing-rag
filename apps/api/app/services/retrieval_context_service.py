@@ -14,10 +14,8 @@ from app.services.chat_retrieval import (
     RETRIEVAL_SCORE_METADATA_KEY,
     retrieve_from_knowledge_bases,
 )
-from app.services.embedding.embedding_config_service import (
-    create_user_embeddings_with_runtime,
-    embedding_runtime_cache_key,
-)
+from app.services.kb_embeddings import create_embeddings_with_runtime_for_kb
+from app.services.kb_access import embedding_owner_user_id
 from app.services.kb_resolve import get_kb_for_user
 from app.services.vector_store_cache import get_kb_vector_store
 
@@ -145,9 +143,6 @@ def _build_vector_stores(
     user_id: int,
     knowledge_base_uuids: Sequence[str],
 ) -> tuple[list[Any], list[str], dict[str, KnowledgeBase]]:
-    embeddings, embedding_runtime = create_user_embeddings_with_runtime(db, user_id)
-    cache_key = embedding_runtime_cache_key(embedding_runtime)
-
     stores: list[Any] = []
     kb_uuids: list[str] = []
     kb_by_uuid: dict[str, KnowledgeBase] = {}
@@ -164,9 +159,13 @@ def _build_vector_stores(
         )
         if not has_documents:
             continue
+        embeddings, _runtime, cache_key = create_embeddings_with_runtime_for_kb(
+            db, kb
+        )
+        owner_id = embedding_owner_user_id(kb)
         stores.append(
             get_kb_vector_store(
-                user_id=user_id,
+                user_id=owner_id,
                 kb_id=kb.id,
                 embedding_function=embeddings,
                 embedding_cache_key=cache_key,

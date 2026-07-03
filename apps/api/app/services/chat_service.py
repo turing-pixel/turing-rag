@@ -18,10 +18,8 @@ from app.models.chat import Chat, Message
 from app.models.knowledge import Document, KnowledgeBase
 from app.services.citation_markdown import normalize_assistant_response
 from app.services.message_retrieval_persistence import persist_message_retrieval
-from app.services.embedding.embedding_config_service import (
-    create_user_embeddings_with_runtime,
-    embedding_runtime_cache_key,
-)
+from app.services.kb_embeddings import create_embeddings_with_runtime_for_kb
+from app.services.kb_access import can_read_kb, embedding_owner_user_id
 from app.services.llm.llm_config_service import ResolvedLlmRuntime
 from app.services.llm.llm_factory import LLMFactory
 from app.services.chat_retrieval import stream_retrieve_from_knowledge_bases
@@ -194,19 +192,17 @@ async def generate_response(
 
         yield _yield_message_ids(bot_message, user_message)
 
-        knowledge_bases = (
-            db.query(KnowledgeBase)
-            .filter(KnowledgeBase.id.in_(knowledge_base_ids))
-            .all()
-        )
-
         chat_row = db.query(Chat).filter(Chat.id == chat_id).first()
         if not chat_row:
             raise ValueError("Chat not found")
-        embeddings, embedding_runtime = create_user_embeddings_with_runtime(
-            db, chat_row.user_id
-        )
-        embedding_cache_key = embedding_runtime_cache_key(embedding_runtime)
+
+        knowledge_bases = [
+            kb
+            for kb in db.query(KnowledgeBase)
+            .filter(KnowledgeBase.id.in_(knowledge_base_ids))
+            .all()
+            if can_read_kb(kb, chat_row.user_id)
+        ]
 
         kb_by_uuid = {kb.uuid: kb for kb in knowledge_bases}
         vector_stores = []
@@ -219,9 +215,12 @@ async def generate_response(
                 .first()
             )
             if has_documents:
+                embeddings, _runtime, embedding_cache_key = (
+                    create_embeddings_with_runtime_for_kb(db, kb)
+                )
                 vector_stores.append(
                     get_kb_vector_store(
-                        user_id=chat_row.user_id,
+                        user_id=embedding_owner_user_id(kb),
                         kb_id=kb.id,
                         embedding_function=embeddings,
                         embedding_cache_key=embedding_cache_key,

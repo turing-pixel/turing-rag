@@ -358,14 +358,21 @@ export default function LlmConfigsPage() {
       };
 
       if (editingConfig) {
-        const updated = await api.put(`/api/llm-configs/${editingConfig.id}`, payload);
-        setConfigs((prev) =>
-          prev.map((item) => (item.id === editingConfig.id ? updated : item))
+        const updated = await api.put<LlmConfig>(
+          `/api/llm-configs/${editingConfig.id}`,
+          payload
         );
+        if (updated) {
+          setConfigs((prev) =>
+            prev.map((item) => (item.id === editingConfig.id ? updated : item))
+          );
+        }
         toast.success(tToast("llmConfigUpdateSuccess"));
       } else {
-        const created = await api.post("/api/llm-configs", payload);
-        setConfigs((prev) => [created, ...prev]);
+        const created = await api.post<LlmConfig>("/api/llm-configs", payload);
+        if (created) {
+          setConfigs((prev) => [created, ...prev]);
+        }
         toast.success(tToast("llmConfigCreateSuccess"));
       }
 

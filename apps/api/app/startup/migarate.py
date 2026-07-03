@@ -13,6 +13,11 @@ from sqlalchemy.engine import Connection
 logger = logging.getLogger(__name__)
 
 
+def _escape_alembic_config_url(db_url: str) -> str:
+    """ConfigParser treats % as interpolation; URL-encoded passwords need doubling."""
+    return db_url.replace("%", "%%")
+
+
 class DatabaseMigrator:
     """
     Database migrator class
@@ -80,7 +85,7 @@ class DatabaseMigrator:
         """
         project_root = Path(__file__).resolve().parents[2]  # Go up 3 levels from migrate.py
         alembic_cfg = Config(project_root / "alembic.ini")
-        alembic_cfg.set_main_option("sqlalchemy.url", self.db_url)
+        alembic_cfg.set_main_option("sqlalchemy.url", _escape_alembic_config_url(self.db_url))
         return alembic_cfg
 
     def run_migrations(self) -> None:
@@ -96,7 +101,9 @@ class DatabaseMigrator:
 
             if needs_migration:
                 logger.info(f"Current revision: {current_rev}, upgrading to: {head_rev}")
-                self.alembic_cfg.set_main_option("sqlalchemy.url", self.db_url)
+                self.alembic_cfg.set_main_option(
+                    "sqlalchemy.url", _escape_alembic_config_url(self.db_url)
+                )
 
                 # 执行 alembic 升级
                 alembic_main(argv=["--raiseerr", "upgrade", "head"], config=self.alembic_cfg)

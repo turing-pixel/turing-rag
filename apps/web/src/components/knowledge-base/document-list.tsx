@@ -2,7 +2,6 @@
 
 import {
   useEffect,
-  useMemo,
   useRef,
   useState,
   type PointerEvent,
@@ -50,6 +49,8 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import {
+  ChevronLeft,
+  ChevronRight,
   FileText,
   LayoutGrid,
   List,
@@ -79,6 +80,12 @@ import {
   type DocumentProcessingTask,
 } from "@/lib/document-list-processing";
 import { formatProgressMessage } from "@/lib/progress-message-i18n";
+import {
+  buildKbDocumentsPath,
+  DEFAULT_KB_DOCUMENTS_PAGE_SIZE,
+  listItemToDocumentRow,
+  type KnowledgeBaseDocumentListPage,
+} from "@/lib/knowledge-base-documents";
 import { cn } from "@/lib/utils";
 
 const VIEW_MODE_STORAGE_KEY = "rag-web-ui:kb-documents-view";
@@ -97,6 +104,8 @@ interface Document {
 
 interface DocumentListProps {
   knowledgeBaseUuid: string;
+  canWrite?: boolean;
+  refreshToken?: number;
 }
 
 function formatFileSize(bytes: number): string {
@@ -129,14 +138,6 @@ function isDocumentProcessing(
   liveTask?: DocumentProcessingTask | null
 ): boolean {
   return isDocumentProcessingFromTask(resolveDocumentTask(doc, liveTask));
-}
-
-function sortDocumentsByCreated(documents: Document[]): Document[] {
-  return [...documents].sort(
-    (a, b) =>
-      parseApiDateTime(b.created_at).getTime() -
-      parseApiDateTime(a.created_at).getTime()
-  );
 }
 
 interface DocumentRowProps {
@@ -221,6 +222,7 @@ function DocumentActionsMenu({
   onRequestReprocess,
   onRequestDelete,
   triggerClassName,
+  canWrite = true,
 }: {
   doc: Document;
   t: (key: string, values?: Record<string, string>) => string;
@@ -230,7 +232,11 @@ function DocumentActionsMenu({
   onRequestReprocess: (doc: Document) => void;
   onRequestDelete: (doc: Document) => void;
   triggerClassName?: string;
+  canWrite?: boolean;
 }) {
+  if (!canWrite) {
+    return null;
+  }
   const processing = isDocumentProcessing(doc, liveTask);
   const isDeleting = deletingId === doc.id;
   const isReprocessing = reprocessingId === doc.id;
@@ -309,6 +315,7 @@ function DocumentListTable({
   onOpenDetail,
   onRequestDelete,
   onRequestReprocess,
+  canWrite,
 }: {
   documents: Document[];
   formatStatus: (raw: string) => string;
@@ -321,6 +328,7 @@ function DocumentListTable({
   onOpenDetail: (doc: Document) => void;
   onRequestDelete: (doc: Document) => void;
   onRequestReprocess: (doc: Document) => void;
+  canWrite: boolean;
 }) {
   return (
     <div className="overflow-hidden rounded-lg border border-border bg-card">
@@ -415,6 +423,7 @@ function DocumentListTable({
                     liveTask={liveTask}
                     onRequestReprocess={onRequestReprocess}
                     onRequestDelete={onRequestDelete}
+                    canWrite={canWrite}
                   />
                 </TableCell>
               </TableRow>
@@ -438,6 +447,7 @@ function DocumentGrid({
   onOpenDetail,
   onRequestDelete,
   onRequestReprocess,
+  canWrite,
 }: {
   documents: Document[];
   formatStatus: (raw: string) => string;
@@ -450,6 +460,7 @@ function DocumentGrid({
   onOpenDetail: (doc: Document) => void;
   onRequestDelete: (doc: Document) => void;
   onRequestReprocess: (doc: Document) => void;
+  canWrite: boolean;
 }) {
   return (
     <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
@@ -490,6 +501,7 @@ function DocumentGrid({
                 liveTask={liveTask}
                 onRequestReprocess={onRequestReprocess}
                 onRequestDelete={onRequestDelete}
+                canWrite={canWrite}
                 triggerClassName="size-8 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 data-[state=open]:opacity-100"
               />
             </div>
@@ -538,16 +550,23 @@ function DocumentGrid({
   );
 }
 
-export function DocumentList({ knowledgeBaseUuid }: DocumentListProps) {
+export function DocumentList({
+  knowledgeBaseUuid,
+  canWrite = true,
+  refreshToken = 0,
+}: DocumentListProps) {
   const t = useTranslations("documentList");
   const tStatus = useTranslations("processingStatus");
   const locale = useLocale();
   const dfLocale = locale === "zh" ? zhCN : enUS;
 
   const [documents, setDocuments] = useState<Document[]>([]);
+  const [totalCount, setTotalCount] = useState(0);
+  const [skip, setSkip] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [viewMode, setViewMode] = useState<ViewMode>("list");
   const [deleteTarget, setDeleteTarget] = useState<Document | null>(null);
   const [reprocessTarget, setReprocessTarget] = useState<Document | null>(null);
@@ -565,9 +584,24 @@ export function DocumentList({ knowledgeBaseUuid }: DocumentListProps) {
     setDetailOpen(true);
   };
 
+  const pageSize = DEFAULT_KB_DOCUMENTS_PAGE_SIZE;
+  const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
+  const currentPage = Math.floor(skip / pageSize) + 1;
+
   useEffect(() => {
     setViewMode(readStoredViewMode());
   }, []);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(searchTerm);
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [searchTerm]);
+
+  useEffect(() => {
+    setSkip(0);
+  }, [debouncedSearch, knowledgeBaseUuid]);
 
   useEffect(() => {
     pollAbortRef.current = false;
@@ -581,19 +615,6 @@ export function DocumentList({ knowledgeBaseUuid }: DocumentListProps) {
     setViewMode(next);
     window.localStorage.setItem(VIEW_MODE_STORAGE_KEY, next);
   };
-
-  const sortedDocuments = useMemo(
-    () => sortDocumentsByCreated(documents),
-    [documents]
-  );
-
-  const filteredDocuments = useMemo(() => {
-    const query = searchTerm.trim().toLowerCase();
-    if (!query) return sortedDocuments;
-    return sortedDocuments.filter((doc) =>
-      doc.file_name.toLowerCase().includes(query)
-    );
-  }, [sortedDocuments, searchTerm]);
 
   const mergeTaskIntoDocument = (
     docId: number,
@@ -705,6 +726,7 @@ export function DocumentList({ knowledgeBaseUuid }: DocumentListProps) {
         `/api/knowledge-base/${knowledgeBaseUuid}/documents/${deleteTarget.id}`
       );
       setDocuments((prev) => prev.filter((d) => d.id !== deleteTarget.id));
+      setTotalCount((prev) => Math.max(0, prev - 1));
       toast.success(t("deleteSuccess"));
       setDeleteTarget(null);
     } catch (err) {
@@ -731,23 +753,40 @@ export function DocumentList({ knowledgeBaseUuid }: DocumentListProps) {
   };
 
   useEffect(() => {
+    let cancelled = false;
+
     const fetchDocuments = async () => {
+      setLoading(true);
+      setError(null);
       try {
-        const data = await api.get(`/api/knowledge-base/${knowledgeBaseUuid}`);
-        setDocuments(data.documents);
+        const path = buildKbDocumentsPath(knowledgeBaseUuid, {
+          skip,
+          limit: pageSize,
+          q: debouncedSearch,
+        });
+        const data = await api.get<KnowledgeBaseDocumentListPage>(path);
+        if (cancelled) return;
+        setDocuments(data.items.map(listItemToDocumentRow));
+        setTotalCount(data.total);
       } catch (err) {
+        if (cancelled) return;
         if (err instanceof ApiError) {
           setError(err.message);
         } else {
           setError(t("fetchError"));
         }
       } finally {
-        setLoading(false);
+        if (!cancelled) {
+          setLoading(false);
+        }
       }
     };
 
-    fetchDocuments();
-  }, [knowledgeBaseUuid, t]);
+    void fetchDocuments();
+    return () => {
+      cancelled = true;
+    };
+  }, [knowledgeBaseUuid, skip, debouncedSearch, refreshToken, pageSize, t]);
 
   if (loading) {
     return <DocumentListSkeleton />;
@@ -761,7 +800,7 @@ export function DocumentList({ knowledgeBaseUuid }: DocumentListProps) {
     );
   }
 
-  if (documents.length === 0) {
+  if (!loading && totalCount === 0 && debouncedSearch.trim() === "") {
     return (
       <div className="flex min-h-[360px] flex-col items-center justify-center rounded-lg border border-dashed bg-muted/20 p-8 text-center">
         <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-muted">
@@ -776,7 +815,7 @@ export function DocumentList({ knowledgeBaseUuid }: DocumentListProps) {
   }
 
   const showNoSearchResults =
-    searchTerm.trim() !== "" && filteredDocuments.length === 0;
+    !loading && debouncedSearch.trim() !== "" && documents.length === 0;
 
   return (
     <>
@@ -795,7 +834,7 @@ export function DocumentList({ knowledgeBaseUuid }: DocumentListProps) {
             />
           </InputGroup>
           <p className="shrink-0 text-sm text-muted-foreground tabular-nums">
-            {t("documentCount", { count: documents.length })}
+            {t("documentCount", { count: totalCount })}
           </p>
         </div>
 
@@ -824,7 +863,7 @@ export function DocumentList({ knowledgeBaseUuid }: DocumentListProps) {
         </p>
       ) : viewMode === "grid" ? (
         <DocumentGrid
-          documents={filteredDocuments}
+          documents={documents}
           formatStatus={formatStatus}
           dfLocale={dfLocale}
           locale={locale}
@@ -835,10 +874,11 @@ export function DocumentList({ knowledgeBaseUuid }: DocumentListProps) {
           onOpenDetail={openDocumentDetail}
           onRequestDelete={setDeleteTarget}
           onRequestReprocess={setReprocessTarget}
+          canWrite={canWrite}
         />
       ) : (
         <DocumentListTable
-          documents={filteredDocuments}
+          documents={documents}
           formatStatus={formatStatus}
           dfLocale={dfLocale}
           locale={locale}
@@ -849,8 +889,41 @@ export function DocumentList({ knowledgeBaseUuid }: DocumentListProps) {
           onOpenDetail={openDocumentDetail}
           onRequestDelete={setDeleteTarget}
           onRequestReprocess={setReprocessTarget}
+          canWrite={canWrite}
         />
       )}
+
+      {totalCount > pageSize ? (
+        <div className="flex flex-col items-center justify-between gap-3 sm:flex-row">
+          <p className="text-sm text-muted-foreground">
+            {t("pageInfo", { page: currentPage, totalPages })}
+          </p>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={skip <= 0 || loading}
+              onClick={() => setSkip((prev) => Math.max(0, prev - pageSize))}
+              aria-label={t("prevPage")}
+            >
+              <ChevronLeft className="size-4" />
+              {t("prevPage")}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={skip + pageSize >= totalCount || loading}
+              onClick={() => setSkip((prev) => prev + pageSize)}
+              aria-label={t("nextPage")}
+            >
+              {t("nextPage")}
+              <ChevronRight className="size-4" />
+            </Button>
+          </div>
+        </div>
+      ) : null}
     </div>
 
     <DocumentDetailDialog

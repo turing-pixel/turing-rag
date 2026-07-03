@@ -372,14 +372,24 @@ export default function EmbeddingConfigsPage() {
       };
 
       if (editingConfig) {
-        const updated = await api.put(`/api/embedding-configs/${editingConfig.id}`, payload);
-        setConfigs((prev) =>
-          prev.map((item) => (item.id === editingConfig.id ? updated : item))
+        const updated = await api.put<EmbeddingConfig>(
+          `/api/embedding-configs/${editingConfig.id}`,
+          payload
         );
+        if (updated) {
+          setConfigs((prev) =>
+            prev.map((item) => (item.id === editingConfig.id ? updated : item))
+          );
+        }
         toast.success(tToast("embeddingConfigUpdateSuccess"));
       } else {
-        const created = await api.post("/api/embedding-configs", payload);
-        setConfigs((prev) => [created, ...prev]);
+        const created = await api.post<EmbeddingConfig>(
+          "/api/embedding-configs",
+          payload
+        );
+        if (created) {
+          setConfigs((prev) => [created, ...prev]);
+        }
         toast.success(tToast("embeddingConfigCreateSuccess"));
       }
 

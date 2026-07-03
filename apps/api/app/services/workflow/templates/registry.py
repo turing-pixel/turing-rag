@@ -4,6 +4,29 @@ from __future__ import annotations
 
 from typing import Any
 
+CONTRACT_TYPE_ENUM: list[str] = [
+    "采购合同",
+    "销售合同",
+    "服务合同",
+    "技术开发合同",
+    "软件开发/许可合同",
+    "咨询顾问合同",
+    "劳动合同",
+    "劳务/承揽合同",
+    "租赁合同",
+    "建设工程合同",
+    "委托代理合同",
+    "合作协议",
+    "投资/增资协议",
+    "股权转让协议",
+    "借款/融资合同",
+    "保密协议（NDA）",
+    "知识产权转让/许可合同",
+    "特许经营/加盟合同",
+    "物流/运输合同",
+    "其他",
+]
+
 CONTRACT_REVIEW_STEPS: list[dict[str, Any]] = [
     {
         "key": "extract_summary",
@@ -428,6 +451,133 @@ SOP_EXTRACTION_STEPS: list[dict[str, Any]] = [
     },
 ]
 
+CONTRACT_DRAFTING_STEPS: list[dict[str, Any]] = [
+    {
+        "key": "analyze_requirements",
+        "type": "llm",
+        "system": (
+            "你是资深法务助手。根据用户输入梳理合同编写需求，"
+            "输出简洁中文 Markdown，不要编造用户未提供的事实或数字。"
+        ),
+        "prompt": (
+            "为以下合同编写任务整理要素清单。\n\n"
+            "【合同类型】{{input.contract_type}}\n"
+            "【甲方】{{input.party_a}}\n"
+            "【乙方】{{input.party_b}}\n"
+            "【编写模式】{{input.drafting_mode}}\n"
+            "【适用法律】{{input.governing_law}}\n"
+            "【核心业务条款】\n{{input.business_terms}}\n"
+            "【特殊要求】\n{{input.special_requirements}}\n\n"
+            "请输出四个小节：\n\n"
+            "## 合同要素清单\n"
+            "（主体、标的、金额/对价、期限、交付/验收、付款、违约、争议解决等；"
+            "用户未提供的项标注「待补充」）\n\n"
+            "## 必备条款检查表\n"
+            "（按该合同类型列出应包含的章节/条款标题，标注用户已提供与缺失项）\n\n"
+            "## 建议检索关键词\n"
+            "（12-18 个词，空格分隔，覆盖合同类型、行业惯例、合规要点）\n\n"
+            "## 编写注意事项\n"
+            "（特殊要求解读、需重点约定的风险点、与用户输入矛盾的待确认项）"
+        ),
+    },
+    {
+        "key": "retrieve_clauses",
+        "type": "retrieve",
+        "query_template": (
+            "{{input.contract_type}} {{input.party_a}} {{input.party_b}} "
+            "{{input.drafting_mode}} {{steps.analyze_requirements.text}} "
+            "合同范本 标准条款 合同样式 必备条款 合规要求 行业惯例 "
+            "违约责任 争议解决 保密 知识产权"
+        ),
+        "top_k": 12,
+    },
+    {
+        "key": "check_retrieval",
+        "type": "condition",
+        "when": "low_confidence",
+        "retrieve_step_key": "retrieve_clauses",
+        "message": (
+            "知识库中未检索到与该合同类型足够相关的范本或标准条款。"
+            "请补充合同模板、制度文件或行业规范后重试，"
+            "或完善核心业务条款与特殊要求描述。"
+        ),
+    },
+    {
+        "key": "draft_contract",
+        "type": "llm",
+        "system": (
+            "你是资深合同起草律师助手。依据用户需求与参考资料撰写完整合同正文，"
+            "硬性要求：\n"
+            "1. 不得编造用户未提供的金额、日期、主体信息或具体权利义务。\n"
+            "2. 信息缺失时在对应位置使用「【待补充：说明】」占位，不得虚构。\n"
+            "3. 引用范本或制度条款时使用 [1]、[2] 等编号，对应参考资料段落编号。\n"
+            "4. 条款编号清晰，逻辑完整，符合中国法律语境下的常见合同结构。\n"
+            "5. 输出中文 Markdown，语气正式、表述严谨。"
+        ),
+        "prompt": (
+            "撰写「{{input.contract_type}}」完整正文。\n\n"
+            "【甲方】{{input.party_a}}\n"
+            "【乙方】{{input.party_b}}\n"
+            "【编写模式】{{input.drafting_mode}}\n"
+            "【适用法律】{{input.governing_law}}\n\n"
+            "【要素清单】\n{{steps.analyze_requirements.text}}\n\n"
+            "【参考资料】\n{{steps.retrieve_clauses.context_text}}\n\n"
+            "按以下结构输出（无信息支撑的章节保留标题并标注待补充）：\n\n"
+            "# {{input.contract_type}}\n\n"
+            "## 合同首部\n"
+            "（合同标题、编号占位、签订地点/日期占位、甲乙双方信息）\n\n"
+            "## 鉴于条款\n\n"
+            "## 正文条款\n"
+            "（按合同类型分章：定义、标的/服务内容、期限、价款与支付、"
+            "交付/验收、权利义务、保密、知识产权、违约责任、不可抗力、"
+            "通知与送达、争议解决、其他；可依类型增删章节）\n\n"
+            "## 附件清单\n"
+            "（如有）\n\n"
+            "## 签署页\n"
+            "（双方盖章/签字栏位）"
+        ),
+    },
+    {
+        "key": "compliance_review",
+        "type": "llm",
+        "system": (
+            "你是合同合规复核员。对照用户需求与参考资料检查合同草稿的完整性、"
+            "一致性与可执行性，输出修订后的完整合同；"
+            "若基本合格则做少量润色并保持结构。"
+        ),
+        "prompt": (
+            "复核以下合同草稿。参考资料：\n{{steps.retrieve_clauses.context_text}}\n\n"
+            "【合同类型】{{input.contract_type}}\n"
+            "【特殊要求】\n{{input.special_requirements}}\n\n"
+            "检查项：必备条款是否齐全、主体与金额是否前后一致、"
+            "是否将推测写成确定事实、违约与争议解决是否可执行、"
+            "是否符合特殊要求。\n"
+            "在文末单独增加「## 缺口与风险提示」："
+            "列出待补充信息与潜在法律风险（若无则写「未发现明显缺口」）。\n\n"
+            "草稿：\n{{steps.draft_contract.text}}"
+        ),
+    },
+    {
+        "key": "format_output",
+        "type": "format",
+        "format": "markdown",
+        "source_key": "compliance_review",
+        "template": (
+            "> 类型：{{input.contract_type}} | 甲方：{{input.party_a}} | "
+            "乙方：{{input.party_b}} | 模式：{{input.drafting_mode}}\n"
+            "> 适用法律：{{input.governing_law}}\n"
+            "> 本内容由 AI 生成，仅供参考，不构成法律意见；签署前须由执业律师审核。\n\n"
+            "## 编写需求摘要\n{{steps.analyze_requirements.text}}\n\n"
+            "---\n\n"
+            "{{steps.compliance_review.text}}\n\n"
+            "---\n\n"
+            "## 参考依据\n"
+            "以下编号与检索段落对应，定稿前请核对是否与现行制度及业务实际一致。\n\n"
+            "{{steps.retrieve_clauses.context_text}}"
+        ),
+    },
+]
+
 
 def _linear_graph(steps: list[dict[str, Any]]) -> dict[str, Any]:
     nodes = [{"id": s["key"], "type": s["type"], "data": {"label": s["key"]}} for s in steps]
@@ -456,7 +606,7 @@ SYSTEM_TEMPLATES: list[dict[str, Any]] = [
                 "contract_type": {
                     "type": "string",
                     "title": "合同类型",
-                    "enum": ["采购合同", "销售合同", "服务合同", "NDA"],
+                    "enum": CONTRACT_TYPE_ENUM,
                     "default": "服务合同",
                 },
                 "review_mode": {
@@ -470,6 +620,63 @@ SYSTEM_TEMPLATES: list[dict[str, Any]] = [
         "steps": CONTRACT_REVIEW_STEPS,
         "output_schema": {"type": "string", "format": "markdown"},
         "default_graph": _linear_graph(CONTRACT_REVIEW_STEPS),
+    },
+    {
+        "key": "contract_drafting",
+        "name": "合同编写",
+        "description": (
+            "梳理合同要素并检索知识库范本，生成完整合同正文，"
+            "经合规复核后输出可审阅的 Markdown 文稿与参考依据。"
+        ),
+        "category": "legal",
+        "input_schema": {
+            "type": "object",
+            "required": ["contract_type", "party_a", "party_b", "business_terms"],
+            "properties": {
+                "contract_type": {
+                    "type": "string",
+                    "title": "合同类型",
+                    "enum": CONTRACT_TYPE_ENUM,
+                    "default": "服务合同",
+                },
+                "party_a": {
+                    "type": "string",
+                    "title": "甲方",
+                    "description": "甲方全称（公司或个人）",
+                },
+                "party_b": {
+                    "type": "string",
+                    "title": "乙方",
+                    "description": "乙方全称（公司或个人）",
+                },
+                "business_terms": {
+                    "type": "string",
+                    "title": "核心业务条款",
+                    "ui:widget": "textarea",
+                    "description": "标的、金额、期限、付款方式、交付/验收要求等",
+                },
+                "special_requirements": {
+                    "type": "string",
+                    "title": "特殊要求（可选）",
+                    "ui:widget": "textarea",
+                    "description": "需重点约定或排除的条款、行业特殊规定等",
+                },
+                "drafting_mode": {
+                    "type": "string",
+                    "title": "编写模式",
+                    "enum": ["标准模板", "定制条款"],
+                    "default": "标准模板",
+                },
+                "governing_law": {
+                    "type": "string",
+                    "title": "适用法律",
+                    "default": "中华人民共和国法律",
+                },
+            },
+        },
+        "steps": CONTRACT_DRAFTING_STEPS,
+        "output_schema": {"type": "string", "format": "markdown"},
+        "default_graph": _linear_graph(CONTRACT_DRAFTING_STEPS),
     },
     {
         "key": "faq_generation",

@@ -1,15 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useRouter } from "@/i18n/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { Plus, Library } from "lucide-react";
 import { DashboardPageContainer } from "@/components/layout/dashboard-page-container";
-import {
-  KnowledgeBaseCard,
-  type KnowledgeBaseCardItem,
-} from "@/components/knowledge-base/knowledge-base-card";
+import { KnowledgeBaseCard } from "@/components/knowledge-base/knowledge-base-card";
+import type { KnowledgeBaseListItem } from "@/lib/knowledge-base-list";
 import { KnowledgeBaseIconField } from "@/components/knowledge-base/knowledge-base-icon-field";
 import { resolveKbIconName, type KbIconName } from "@/lib/kb-icons";
 import {
@@ -35,7 +33,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 
-type KnowledgeBase = KnowledgeBaseCardItem;
+type KnowledgeBase = KnowledgeBaseListItem;
 
 export default function KnowledgeBasePage() {
   const router = useRouter();
@@ -61,7 +59,7 @@ export default function KnowledgeBasePage() {
 
   const fetchKnowledgeBases = async () => {
     try {
-      const data = await api.get("/api/knowledge-base");
+      const data = await api.get<KnowledgeBaseListItem[]>("/api/knowledge-base");
       setKnowledgeBases(data);
     } catch (error) {
       console.error("Failed to fetch knowledge bases:", error);
@@ -74,6 +72,7 @@ export default function KnowledgeBasePage() {
   };
 
   const openEditDialog = (kb: KnowledgeBase) => {
+    if (kb.can_write === false) return;
     setEditingKb(kb);
     setEditName(kb.name);
     setEditDescription(kb.description || "");
@@ -137,6 +136,37 @@ export default function KnowledgeBasePage() {
     router.push(chatUrlWithKnowledgeBases(kb.uuid));
   };
 
+  const systemKnowledgeBases = useMemo(
+    () => knowledgeBases.filter((kb) => kb.is_system),
+    [knowledgeBases]
+  );
+  const myKnowledgeBases = useMemo(
+    () => knowledgeBases.filter((kb) => !kb.is_system),
+    [knowledgeBases]
+  );
+
+  const renderKbGrid = (items: KnowledgeBase[]) => (
+    <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+      {items.map((kb) => (
+        <KnowledgeBaseCard
+          key={kb.uuid}
+          kb={kb}
+          dateLocale={dateLocale}
+          testRetrievalLabel={tBreadcrumbSeg("test-retrieval")}
+          isStartingChat={false}
+          onEdit={() => openEditDialog(kb)}
+          onDelete={() => handleDelete(kb.uuid)}
+          onQuickChat={() => handleQuickChat(kb)}
+          onUploadDocument={() =>
+            openDocumentUpload(kb.uuid, {
+              onComplete: () => void fetchKnowledgeBases(),
+            })
+          }
+        />
+      ))}
+    </div>
+  );
+
   const handleDelete = async (uuid: string) => {
     if (!confirm(tPage("confirmDelete"))) return;
     try {
@@ -186,24 +216,32 @@ export default function KnowledgeBasePage() {
             </CardContent>
           </Card>
         ) : (
-          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
-            {knowledgeBases.map((kb) => (
-              <KnowledgeBaseCard
-                key={kb.uuid}
-                kb={kb}
-                dateLocale={dateLocale}
-                testRetrievalLabel={tBreadcrumbSeg("test-retrieval")}
-                isStartingChat={false}
-                onEdit={() => openEditDialog(kb)}
-                onDelete={() => handleDelete(kb.uuid)}
-                onQuickChat={() => handleQuickChat(kb)}
-                onUploadDocument={() =>
-                  openDocumentUpload(kb.uuid, {
-                    onComplete: () => void fetchKnowledgeBases(),
-                  })
-                }
-              />
-            ))}
+          <div className="space-y-10">
+            {systemKnowledgeBases.length > 0 ? (
+              <section className="space-y-4">
+                <div className="space-y-1">
+                  <h2 className="text-lg font-semibold tracking-tight">
+                    {tPage("systemSectionTitle")}
+                  </h2>
+                  <p className="text-sm text-muted-foreground">
+                    {tPage("systemSectionSubtitle")}
+                  </p>
+                </div>
+                {renderKbGrid(systemKnowledgeBases)}
+              </section>
+            ) : null}
+            <section className="space-y-4">
+              <div className="space-y-1">
+                <h2 className="text-lg font-semibold tracking-tight">
+                  {tPage("mySectionTitle")}
+                </h2>
+              </div>
+              {myKnowledgeBases.length === 0 ? (
+                <p className="text-sm text-muted-foreground">{tPage("empty")}</p>
+              ) : (
+                renderKbGrid(myKnowledgeBases)
+              )}
+            </section>
           </div>
         )}
 

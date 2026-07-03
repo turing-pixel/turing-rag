@@ -11,7 +11,6 @@ from app.services.embedding.ollama_embedding import (
 )
 from langchain_openai import OpenAIEmbeddings
 from langchain_community.embeddings import DashScopeEmbeddings
-from langchain_huggingface import HuggingFaceEmbeddings
 
 
 class EmbeddingsFactory:
@@ -55,6 +54,14 @@ class EmbeddingsFactory:
                 base_url=api_base,
             )
         if embeddings_provider == "huggingface":
+            try:
+                from langchain_huggingface import HuggingFaceEmbeddings
+            except ImportError as exc:
+                raise ValueError(
+                    "HuggingFace embeddings require optional packages. "
+                    "Run: pip install -r requirements-extras-huggingface.txt "
+                    "or rebuild the API image with INSTALL_HUGGINGFACE=true."
+                ) from exc
             model_kwargs = {}
             if api_key:
                 model_kwargs["token"] = api_key
